@@ -1,0 +1,66 @@
+import "server-only";
+import Anthropic from "@anthropic-ai/sdk";
+import type { z } from "zod";
+import { activeEngine, type Engine } from "./provider";
+
+/**
+ * Umumiy "matn → JSON" AI chaqiruvi (auditor va boshqa yordamchi vazifalar uchun).
+ * Faol dvigatelni ishlatadi (.env AI_PROVIDER); DEMO rejimida null qaytaradi.
+ */
+export async function aiJson<T>(
+  system: string,
+  user: string,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  maxTokens = 32000,
+): Promise<{ data: T; engine: Engine } | null> {
+  const engine = activeEngine();
+  if (engine === "DEMO") return null;
+  const raw = engine === "CLAUDE" ? await claudeText(system, user, maxTokens) : await deepseekText(system, user, maxTokens);
+  const parsed = schema.safeParse(JSON.parse(extractJson(raw)));
+  if (!parsed.success) throw new Error(`AI javobi kutilgan tuzilishda emas: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`);
+  return { data: parsed.data, engine };
+}
+
+function extractJson(t: string) {
+  const s = t.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b < a) throw new Error("AI javobi JSON emas.");
+  return s.slice(a, b + 1);
+}
+
+async function claudeText(system: string, user: string, maxTokens: number) {
+  const client = new Anthropic();
+  const msg = await client.messages
+    .stream({
+      model: "claude-opus-5-5",
+      max_tokens: maxTokens,
+      thinking: { type: "adaptive" },
+      system: `${system}\n\nJavobni faqat bitta JSON obyekt ko'rinishida qaytaring.`,
+      messages: [{ role: "user", content: user }],
+    })
+    .finalMessage();
+  if (msg.stop_reason === "max_tokens") throw new Error("Claude javobi juda uzun bo'lib kesildi.");
+  return msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+}
+
+async function deepseekText(system: string, user: string, maxTokens: number) {
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.DEEPSEEK_API_KEY}` },
+    body: JSON.stringify({
+      model: process.env.DEEPSEEK_MODEL || "deepseek-flash",
+      max_tokens: maxTokens,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: `${system}\n\nJavobni faqat bitta JSON obyekt ko'rinishida qaytaring.` },
+        { role: "user", content: user },
+      ],
+    }),
+    signal: AbortSignal.timeout(5 * 60 * 1000),
+  });
+  if (!res.ok) throw new Error(`DeepSeek xatosi ${res.status}`);
+  const data = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[] };
+  const c = data.choices?.[0];
+  if (c?.finish_reason === "length") throw new Error("DeepSeek javobi juda uzun bo'lib kesildi.");
+  return c?.message?.content ?? "";
+}

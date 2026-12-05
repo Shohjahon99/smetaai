@@ -1,0 +1,20 @@
+node_modules
+.next
+.env
+.env.local
+prisma/*.db
+prisma/*.db-journal
+uploads/*
+!uploads/.gitkeep
+*.tsbuildinfo
+
+# Haqiqiy loyiha hujjatlari (shaxsiy ma'lumotlar bor) — gitga qo'shilmasin
+*.zip
+namunalar/
+deploy/base.json
+
+# Me'yoriy hujjatlar (tmsiti.uz) — qayta tarqatish ruxsatsiz taqiqlangan, repoga/serverga qo'yilmaydi
+normativ/
+
+# Benchmark natijalari (kursdosh smetasidan olingan)
+/*.xlsx

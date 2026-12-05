@@ -1,0 +1,285 @@
+// Smeta AI — ma'lumotlar bazasi sxemasi (MVP: SQLite; production'da PostgreSQL)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  phone        String?
+  passwordHash String
+  plan         String    @default("TRIAL") // TRIAL | BROKER | PRO | PROMAX
+  role         String    @default("USER") // USER | ADMIN | MODERATOR (platforma smetachisi — Pro Max smetalarini tasdiqlaydi)
+  companyName  String?
+  companyInn   String?
+  active       Boolean   @default(true)
+  planUntil    DateTime? // tarif amal qilish muddati (TRIAL uchun — sinov tugash sanasi)
+  // Kompaniyaning o'z ko'rsatkichlari (tender zarar chegarasi uchun)
+  ownOverheadPct Float?   // kompaniyaning haqiqiy ustama xarajatlari, % (standart 8% taxmin o'rniga)
+  ownProfitPct   Float?   // istalgan minimal foyda, %
+  inviteCode   String?
+  createdAt    DateTime  @default(now())
+  projects     Project[]
+  audits       Audit[]
+  payments     Payment[]
+  feedbacks    Feedback[]
+}
+
+model Project {
+  id           String     @id @default(cuid())
+  ownerId      String
+  owner        User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name         String
+  mode         String     @default("BROKER") // BROKER (tez, tender) | PRO (to'liq)
+  objectType   String     // RESIDENTIAL | SOCIAL | INDUSTRIAL | ROAD | REPAIR
+  workType     String     // NEW | RECONSTRUCTION | CAPITAL_REPAIR | CURRENT_REPAIR
+  region       String     // viloyat kodi
+  description  String     @default("")
+  area         Float?     // umumiy maydon, m² (1 m² narxi uchun)
+  status       String     @default("DRAFT") // DRAFT | PROCESSING | READY | FAILED
+  errorMessage String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  documents    Document[]
+  estimates    Estimate[]
+  tender       Tender?
+}
+
+model Document {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  fileName  String
+  mimeType  String
+  size      Int
+  path      String
+  createdAt DateTime @default(now())
+}
+
+model Estimate {
+  id           String         @id @default(cuid())
+  projectId    String
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  version      Int            @default(1)
+  engine       String         // CLAUDE | DEEPSEEK | DEMO
+  summary      String         @default("")
+  // Ustamalar (foizlarda) — yig'ma smeta tuzilishi, hisob calc.ts da
+  transportMatPct   Float @default(5)
+  transportCablePct Float @default(1.5)
+  transportEquipPct Float @default(2)
+  contractorPct     Float @default(17)
+  insurancePct      Float @default(0.32)
+  customerPct       Float @default(0)
+  contingencyPct    Float @default(0)
+  vatPct            Float @default(12)
+  priceBase    String         @default("") // qaysi narx bazasi ishlatildi
+  regionCoef   Float          @default(1)
+  // Ish sharoiti koeffitsiyentlari (SRN 4.02.00-25, 3/5-ilova; conditions.ts): asosiy band + qo'shiladiganlar (vergul bilan)
+  condMain     String         @default("")
+  condExtra    String         @default("")
+  condReason   String         @default("") // asos (QTL/PIC hujjati, sharoit tavsifi)
+  // Cp (ShNK 4.01.16-09): vaqtinchalik bino (ShNK 4.09.06) va qishki xarajat (ShNK 4.07.01-19), overheads.ts
+  tempType     String         @default("") // "" — hisoblanmaydi | MANUAL | TEMP_TYPES kodi
+  tempManual   Float          @default(0)
+  winterType   String         @default("") // "" | MANUAL | WINTER_TYPES kodi
+  winterManual Float          @default(0)
+  winterNet    Boolean        @default(false) // tashqi tarmoq/obodonlashtirish bilan (×1,7/×2)
+  winterRegion String         @default("") // "" — loyiha hududi; NAV_N — Navoiy shimoli
+  winterDays   Int?           // qurilishga to'g'ri kelgan qish kunlari; null — yillik me'yor
+  cpTempPct    Float          @default(0) // samarali % (resolveCp natijasi, hisobda shu ishlatiladi)
+  cpWinterPct  Float          @default(0)
+  // Tekshiruv / javobgarlik (review.ts): Pro — tuzuvchi o'zi tasdiqlaydi (SELF), Pro Max — platforma smetachisi
+  reviewStatus String         @default("") // "" | SELF | PENDING | APPROVED | RETURNED
+  reviewNote   String         @default("") // smetachi izohi (qaytarish sababi / tasdiq izohi)
+  reviewerId   String?
+  reviewerName String         @default("")
+  submittedAt  DateTime?
+  reviewedAt   DateTime?
+  createdAt    DateTime       @default(now())
+  items        EstimateItem[]
+  assumptions  Assumption[]
+  vars         EstimateVar[]
+}
+
+// Hajmlar hisobi: asosiy o'lchamlar (chizmadan). Pozitsiya formulalari shu nomlarga tayanadi.
+model EstimateVar {
+  id          String   @id @default(cuid())
+  estimateId  String
+  estimate    Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  order       Int      @default(0)
+  name        String   // P_tashqi, H_qavat ...
+  expr        String   // son yoki boshqa o'lchamlardan ifoda: "48" yoki "P_tashqi*H_qavat"
+  unit        String   @default("")
+  description String   @default("")
+  source      String   @default("") // chizma varag'i, o'lcham manbasi
+
+  @@unique([estimateId, name])
+}
+
+model EstimateItem {
+  id          String   @id @default(cuid())
+  estimateId  String
+  estimate    Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  order       Int
+  section     String   // bo'lim kodi (EARTH, FOUNDATION...)
+  kind        String   @default("WORK") // WORK | CABLE | EQUIPMENT (transport va pudratchi foizi uchun)
+  name        String   // ish nomi
+  unit        String
+  quantity    Float
+  normCode    String?  // me'yoriy baza kodi
+  // 1 birlik narxi resurslar bo'yicha (hudud koeffitsiyenti qo'llanilgan)
+  laborUnit    Float   @default(0)
+  machineUnit  Float   @default(0)
+  materialUnit Float   @default(0)
+  confidence  Float    @default(0.5) // 0..1 — AI ishonch darajasi
+  source      String   @default("") // qayerdan olindi (varaq, tavsif...)
+  note        String   @default("")
+  manual      Boolean  @default(false) // foydalanuvchi qo'lda o'zgartirgan
+  formula     String   @default("") // hajm formulasi (formula.ts); bo'sh — hajm qo'lda/son
+  condOff     Boolean  @default(false) // smeta sharoit koeffitsiyenti bu pozitsiyaga qo'llanmasin
+  demolition  String   @default("") // 4.4-band: o'rnatish normasidan demontaj (D_RC, D_WOOD ...)
+  special     String   @default("") // 6-ilova maxsus sharoitlar va R110 (vergul bilan)
+}
+
+model Assumption {
+  id         String   @id @default(cuid())
+  estimateId String
+  estimate   Estimate @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  text       String
+  severity   String   @default("INFO") // INFO | CHECK | RISK
+}
+
+// Me'yoriy baza: ERSN (haqiqiy smetalardan import) + yiriklashtirilgan DEMO pozitsiyalar
+model NormItem {
+  code         String @id
+  section      String
+  name         String
+  unit         String
+  laborUnit    Float  // so'm / birlik — ish haqi
+  machineUnit  Float  // so'm / birlik — mashina-mexanizmlar
+  materialUnit Float  // so'm / birlik — materiallar
+  keywords     String @default("")
+  priceDate    String // narx sanasi (masalan 2026-04)
+  source       String @default("DEMO") // DEMO | ERSN
+  priceRegion  String @default("TAS")  // narxlar qaysi hudud uchun (hudud koeffitsiyenti nisbiy qo'llanadi)
+  resources    String @default("[]")   // JSON: 1 birlikka resurs tarkibi [{code,name,unit,qty,kind,price}]
+  complete     Boolean @default(true)  // tarkibdagi barcha resurslarga narx topilganmi
+}
+
+// Resurslar narxlari (joriy narxlar, hudud va sana bo'yicha)
+model ResourcePrice {
+  id        String @id @default(cuid())
+  code      String // R0001 ... (AI katalogidagi kod)
+  name      String
+  nameKey   String // solishtirish uchun normallashtirilgan nom
+  unit      String
+  kind      String // LABOR | MACHINE | MATERIAL | CABLE | EQUIPMENT
+  project   Boolean @default(false) // "Ресурсы по проекту" — me'yor tarkibida emas, alohida qator
+  price     Float  // so'm / birlik, transportsiz
+  region    String
+  priceDate String
+  source    String @default("")
+
+  @@unique([nameKey, region, priceDate])
+  @@unique([code])
+}
+
+model Region {
+  code String @id
+  name String
+  coef Float  @default(1) // narx koeffitsiyenti (Toshkent shahri = 1.00)
+}
+
+model Tender {
+  id          String   @id @default(cuid())
+  projectId   String   @unique
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  lotNumber   String?
+  platform    String?  // xarid.uzex.uz va h.k.
+  deadline    DateTime?
+  discountPct Float    @default(5)
+  bidAmount   Float?
+  result      String   @default("PENDING") // PENDING | WON | LOST
+  note        String   @default("")
+}
+
+// AI-auditor: yuklangan tayyor smetani tekshirish natijasi
+model Audit {
+  id        String   @id @default(cuid())
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name      String
+  region    String
+  priceDate String
+  inputs    String   @default("{}") // JSON: kiritilgan foizlar, ish haqi stavkasi
+  stats     String   @default("{}") // JSON: AuditStats
+  findings  String   @default("[]") // JSON: Finding[]
+  aiEngine  String?  // AI tekshiruvi qaysi dvigatel bilan (null — o'tkazilmagan)
+  aiError   String?
+  createdAt DateTime @default(now())
+}
+
+// O'tgan tenderlar natijalari (xarid.uzex.uz va boshqa manbalardan) — 1 m² narxini solishtirish uchun
+model TenderResult {
+  id          String   @id @default(cuid())
+  lotNumber   String?
+  title       String
+  objectType  String   // RESIDENTIAL | SOCIAL | INDUSTRIAL | ROAD | REPAIR
+  workType    String   // NEW | RECONSTRUCTION | CAPITAL_REPAIR | CURRENT_REPAIR
+  region      String
+  area        Float?   // m²
+  startPrice  Float    // boshlang'ich narx, so'm (QQS bilan)
+  winPrice    Float    // g'olib narxi, so'm (QQS bilan)
+  bidders     Int?
+  date        String   // YYYY-MM-DD
+  source      String   @default("")
+  url         String?
+  createdAt   DateTime @default(now())
+
+  @@unique([lotNumber, source])
+}
+
+// To'lovlar (Click / Payme / qo'lda)
+model Payment {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan       String    // BROKER | PRO
+  months     Int       @default(1)
+  amount     Int       // so'm
+  provider   String    // CLICK | PAYME | MANUAL
+  status     String    @default("PENDING") // PENDING | PAID | CANCELLED
+  externalId String?   // to'lov tizimidagi tranzaksiya
+  meta       String    @default("{}") // to'lov tizimi holati (Payme: create/perform/cancel vaqtlari, state, reason)
+  createdAt  DateTime  @default(now())
+  paidAt     DateTime?
+}
+
+// Pilot: taklif kodlari (bepul sinov muddati bilan)
+model Invite {
+  code      String   @id
+  plan      String   @default("PRO")
+  days      Int      @default(30)
+  maxUses   Int      @default(1)
+  uses      Int      @default(0)
+  note      String   @default("")
+  createdAt DateTime @default(now())
+}
+
+// Pilot foydalanuvchilar fikri
+model Feedback {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  page      String   @default("")
+  rating    Int?
+  text      String
+  createdAt DateTime @default(now())
+}
