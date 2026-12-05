@@ -4,7 +4,9 @@ import { prisma } from "./db";
 import { SECTIONS } from "./catalog";
 import { computeTotals, lineTotal } from "./calc";
 import type { Estimate, EstimateItem, EstimateVar, Project } from "@prisma/client";
-import { addVolumeSheet, VOLUME_SHEET } from "./volume-sheet";
+import { addVolumeSheet } from "./volume-sheet";
+import { tempTypeOf, winterRegionOf, winterTypeOf } from "./overheads";
+import { DEMOLITIONS, SPECIALS, REPAIR_NEW_NORM } from "./conditions";
 import { conditionOf, itemCoefs, splitCodes, type ItemCoefs } from "./conditions";
 
 const kRu = (k: number) => String(Math.round(k * 1000) / 1000).replace(".", ",");
@@ -22,6 +24,8 @@ function coefNote(k: ItemCoefs): string {
  *   2. Объектная смета        — lokal smetalar (bo'limlar) bo'yicha: qurilish / montaj / uskuna
  *   3. Форма 5 — Локальная ресурсная ведомость: ERSN kodi, ish, hajm va 1 birlikka resurs tarkibi
  *   4. Локальная ресурсная смета: resurslar guruhlar bo'yicha (mehnat, mashina, material, loyiha resurslari, kabel, uskuna)
+ *   5. Ведомость объемов работ — hajm asosi (o'lchamlar + formulalar, jonli Excel formulalari)
+ *   0. Пояснительная записка — birinchi varaq: asos, me'yoriy baza, ustamalar, koeffitsiyentlar, jami, tekshiruv holati
  * ERSN me'yori bo'lmagan pozitsiyalar (yiriklashtirilgan / AI taxmini) "Укрупненная позиция" deb alohida belgilanadi.
  */
 
@@ -158,6 +162,10 @@ export async function estimateToOfficialXlsx(e: Full, regionName: string): Promi
   wb.creator = "Smeta AI";
   const page = { pageSetup: { orientation: "portrait" as const, fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } };
 
+  // ---------- 0. Пояснительная записка ----------
+  const docs = await prisma.document.findMany({ where: { projectId: e.projectId }, orderBy: { createdAt: "asc" }, select: { fileName: true } });
+  explanatoryNote(wb.addWorksheet("Пояснительная записка", page), e, { t, regionName, docs: docs.map((d) => d.fileName), locals, condLine, rv: rv.line, checker: rv.checker });
+
   // ---------- 1. Сводный сметный расчет ----------
   const sv = wb.addWorksheet("Сводный расчет", page);
   sv.columns = [{ width: 6 }, { width: 62 }, { width: 10 }, { width: 22 }];
@@ -238,7 +246,7 @@ export async function estimateToOfficialXlsx(e: Full, regionName: string): Promi
       { text: stroika, bold: true, center: true },
       { text: `ЛОКАЛЬНАЯ РЕСУРСНАЯ ВЕДОМОСТЬ № ${l.number}`, bold: true, size: 12, center: true },
       { text: `на ${l.title}`, center: true },
-      { text: "Основание: рабочие чертежи; объемы подготовлены с помощью Smeta AI и подлежат проверке сметчиком." },
+      { text: "Основание: рабочие чертежи, ведомость объемов работ (лист «Ведомость объемов»)." },
       ...(condLine ? [{ text: condLine }] : []),
     ]);
     tableHead(lrv, ["N п.п.", "Шифр номера нормативов и коды ресурсов", "Наименование работ и затрат", "Единица измерения", "Количество на ед. измерения", "Количество по проектным данным"]);
@@ -315,8 +323,118 @@ export async function estimateToOfficialXlsx(e: Full, regionName: string): Promi
   const check = locals.reduce((s, l) => s + l.items.reduce((a, it) => a + lineTotal(it, e), 0), 0);
   if (Math.abs(check - (t.labor + t.machine + t.material + t.cable + t.equipment)) > 1) throw new Error("Rasmiy shakllar jamisi smeta bilan mos emas");
 
-  // Hajmlar hisobi vedomosti — ekspertiza hajm asosini talab qiladi
-  addVolumeSheet(wb.addWorksheet(VOLUME_SHEET), { title: `Объект: ${e.project.name}`, items: e.items, vars: e.vars ?? [] });
+  // ---------- 5. Ведомость объемов работ — ekspertiza hajm asosini talab qiladi ----------
+  const vol = wb.addWorksheet("Ведомость объемов");
+  const localOf = new Map(locals.map((l) => [l.s.code, l]));
+  addVolumeSheet(vol, {
+    title: `${stroika}. Основание: рабочие чертежи (ссылки на листы — в графе «Источник»).`,
+    items: e.items,
+    vars: e.vars ?? [],
+    lang: "ru",
+    sectionTitle: (code, name) => {
+      const l = localOf.get(code);
+      return l ? `Локальная смета № ${l.number} — ${l.title}` : name;
+    },
+  });
+  vol.addRow([]);
+  vol.addRow(["", "Составил: ___________________________", "", "", `Проверил: ${rv.checker || "___________________________"}`]);
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
+
+const OBJECT_RU: Record<string, string> = {
+  RESIDENTIAL: "жилое здание", SOCIAL: "объект социального назначения (школа, детский сад, поликлиника)",
+  COMMERCIAL: "административное / торговое здание", INDUSTRIAL: "производственное / складское здание", SITE: "благоустройство / наружные сети",
+};
+const WORK_RU: Record<string, string> = {
+  NEW: "новое строительство", RECONSTRUCTION: "реконструкция", CAPITAL_REPAIR: "капитальный ремонт", CURRENT_REPAIR: "текущий ремонт",
+};
+const pRu = (v: number) => String(Math.round(v * 1000) / 1000).replace(".", ",");
+const sumRu = (v: number) => Math.round(v).toLocaleString("ru-RU").replace(/\u00a0/g, " ");
+
+/** Пояснительная записка — smeta ma'lumotlaridan avtomatik (yangi ma'lumot to'qilmaydi, faqat bor narsalar). */
+function explanatoryNote(
+  ws: ExcelJS.Worksheet,
+  e: Full,
+  o: { t: ReturnType<typeof computeTotals>; regionName: string; docs: string[]; locals: { number: string; title: string; items: EstimateItem[] }[]; condLine: string; rv: string; checker: string },
+) {
+  const { t } = o;
+  ws.columns = [{ width: 4 }, { width: 110 }];
+  const title = (text: string) => {
+    const r = ws.addRow(["", text]);
+    r.font = { bold: true, size: 13 };
+    r.alignment = { horizontal: "center" };
+  };
+  const h = (text: string) => {
+    ws.addRow([]);
+    ws.addRow(["", text]).font = { bold: true };
+  };
+  const p = (text: string) => {
+    const r = ws.addRow(["", text]);
+    r.getCell(2).alignment = { wrapText: true, vertical: "top" };
+    r.height = Math.max(15, Math.ceil(text.length / 105) * 15);
+  };
+
+  title("ПОЯСНИТЕЛЬНАЯ ЗАПИСКА");
+  title("к сметной документации");
+  p(`Объект: ${e.project.name}`);
+
+  h("1. Общие данные");
+  p(`Вид строительства: ${WORK_RU[e.project.workType] ?? e.project.workType}. Назначение объекта: ${OBJECT_RU[e.project.objectType] ?? e.project.objectType}.`);
+  p(`Место строительства: ${o.regionName}.${e.project.area ? ` Общая площадь: ${pRu(e.project.area)} м².` : ""}`);
+
+  h("2. Основание для составления");
+  p(o.docs.length ? `Проектная (рабочая) документация: ${o.docs.join("; ")}.` : "Проектная документация не приложена — объемы приняты по описанию объекта и подлежат уточнению по чертежам.");
+  p(`Объемы работ — по ведомости объемов работ (лист «Ведомость объемов»): исходных размеров ${(e.vars ?? []).length}, позиций с формулой подсчета ${e.items.filter((i) => i.formula).length} из ${e.items.length}.`);
+
+  h("3. Нормативная база и метод");
+  p("Сметная документация составлена ресурсным методом в соответствии с ШНК 4.01.16-09 «Положение о порядке определения стоимости строительства объектов». Ресурсные нормы — СРН 4.02.00-25.");
+  p(`Цены на ресурсы: ${e.priceBase || "—"}. Региональный коэффициент: ${pRu(e.regionCoef)}.`);
+  const enlarged = e.items.filter((i) => !i.normCode || !/^[ЕЦ]/.test(i.normCode)).length;
+  if (enlarged)
+    p(`Позиции по укрупненным показателям или ориентировочной рыночной цене (в Форме 5 — «укрупн.»): ${enlarged} — требуют обоснования коммерческими предложениями.`);
+
+  h("4. Состав сметной документации");
+  p("Сводный сметный расчет; объектная смета № 02-01; локальные ресурсные ведомости (Форма 5) и локальные ресурсные сметы:");
+  for (const l of o.locals) p(`   № ${l.number} — ${l.title}`);
+  p("Ведомость объемов работ.");
+
+  h("5. Начисления и лимитированные затраты");
+  p(`Транспортные расходы: материалы — ${pRu(e.transportMatPct)}%, кабельная продукция — ${pRu(e.transportCablePct)}%, оборудование — ${pRu(e.transportEquipPct)}%.`);
+  const tt = tempTypeOf(e.tempType);
+  if (e.cpTempPct > 0)
+    p(`Временные здания и сооружения — ${pRu(e.cpTempPct)}% от СМР без оборудования (${e.tempType === "MANUAL" ? "принято по решению составителя" : `ШНК 4.09.06${tt?.set === "REPAIR" ? ", сборник для ремонта" : ", прил. 1"}`}).`);
+  else p("Временные здания и сооружения — не начислялись (учтены в составе прочих затрат подрядчика или не требуются).");
+  const wt = winterTypeOf(e.winterType);
+  const wr = winterRegionOf(e.winterRegion || e.project.region);
+  if (e.cpWinterPct > 0)
+    p(`Дополнительные затраты в зимнее время — ${pRu(e.cpWinterPct)}% от СМР без оборудования (${e.winterType === "MANUAL" ? "принято по решению составителя" : `ШНК 4.07.01-19, табл. ${wt?.set === "REPAIR" ? "7" : "3"}, ${wr?.zone === 2 ? "II" : "I"} температурная зона, коэффициент региона ${pRu(wr?.coef ?? 1)} (прил. 1)${e.winterDays != null ? `, ${e.winterDays} зимних дней в период строительства` : ""}`}).`);
+  else p(wr?.zone === 0 ? `Дополнительные затраты в зимнее время — не начисляются (${o.regionName}: ШНК 4.07.01-19, прил. 1).` : "Дополнительные затраты в зимнее время — не начислялись.");
+  p(`Прочие затраты подрядчика — ${pRu(e.contractorPct)}% от СМР без оборудования с учетом временных зданий и зимних затрат (ШНК 4.01.16-09).`);
+  p(`Страхование строительных рисков — ${pRu(e.insurancePct)}%.${e.customerPct ? ` Затраты заказчика — ${pRu(e.customerPct)}%.` : ""}${e.contingencyPct ? ` Резерв на непредвиденные работы — ${pRu(e.contingencyPct)}%.` : ""} НДС — ${pRu(e.vatPct)}%.`);
+
+  h("6. Коэффициенты к нормам");
+  p(o.condLine || "Коэффициенты условий производства работ (СРН 4.02.00-25, прил. 3/5) не применялись.");
+  const dem = e.items.filter((i) => i.demolition).length;
+  const spec = e.items.filter((i) => i.special).length;
+  if (dem) p(`Коэффициенты на демонтаж (СРН 4.02.00-25, п. 4.4) применены к ${dem} позициям: ${[...new Set(e.items.map((i) => i.demolition).filter(Boolean))].map((c) => DEMOLITIONS.find((d) => d.code === c)?.name ?? c).join("; ")}.`);
+  if (spec) {
+    const codes = [...new Set(e.items.flatMap((i) => (i.special || "").split(",").filter(Boolean)))];
+    p(`Коэффициенты особых условий применены к ${spec} позициям: ${codes.map((c) => (c === REPAIR_NEW_NORM.code ? "п. 1.10 (ремонт по нормам нового строительства)" : SPECIALS.find((x) => x.code === c)?.name ?? c)).join("; ")}.`);
+  }
+  if (o.condLine || dem || spec) p("Значения коэффициентов указаны в наименованиях работ Формы 5 (Кзт — к затратам труда, Кэм — к эксплуатации машин).");
+
+  h("7. Сметная стоимость");
+  p(`Прямые затраты — ${sumRu(t.direct)} сум, в том числе оборудование — ${sumRu(t.equipment + t.transportEquip)} сум.`);
+  p(`Итого без НДС — ${sumRu(t.beforeVat)} сум. НДС — ${sumRu(t.vat)} сум.`);
+  const tot = ws.addRow(["", `ВСЕГО по сводному сметному расчету — ${sumRu(t.total)} сум${e.project.area ? ` (${sumRu(t.total / e.project.area)} сум за 1 м²)` : ""}.`]);
+  tot.font = { bold: true };
+
+  h("8. Проверка");
+  ws.addRow(["", o.rv]).font = { bold: true };
+  p("Сметная документация подготовлена с использованием Smeta AI; расчеты выполняются детерминированно по нормам, объемы и выбор норм подлежат проверке сметчиком.");
+  ws.addRow([]);
+  ws.addRow(["", "Составил: ___________________________"]);
+  ws.addRow(["", `Проверил: ${o.checker || "___________________________"}`]);
+}
+
