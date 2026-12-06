@@ -75,7 +75,10 @@ export async function runClaude(input: ProjectInput, docBlocks: Anthropic.Beta.B
   const client = anthropicClient();
   const systemPrompt = await getSystemPrompt();
 
-  const response = await client.beta.messages.parse(
+  // Oqim (streaming): katta albomda javob 10+ daqiqa yoziladi — oddiy so'rov vaqt chegarasiga tushib qoladi,
+  // oqimda esa ulanish ma'lumot kelib turgani uchun uzilmaydi. finalMessage() tayyor parsed_output qaytaradi.
+  const response = await client.beta.messages
+    .stream(
     {
       model: MODEL,
       // PRO: katta bo'limlar (umumqurilish 60+ pozitsiya, hajmlar hisobi) + fikrlash 16k ga sig'maydi — javob kesilib JSON buziladi
@@ -90,8 +93,10 @@ export async function runClaude(input: ProjectInput, docBlocks: Anthropic.Beta.B
       system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: [...docBlocks, { type: "text", text: buildTask(input, docBlocks.length > 0) }] }],
     },
-    { timeout: 20 * 60 * 1000 },
-  ).catch((e: unknown) => {
+    { timeout: 30 * 60 * 1000 },
+    )
+    .finalMessage()
+    .catch((e: unknown) => {
     // kesilgan javob — SDK JSON'ni o'qiy olmaydi (stop_reason tekshiruvigacha yetmaydi)
     if (e instanceof Error && /Failed to parse structured output/.test(e.message))
       throw new Error("AI javobi to'liq kelmadi (juda uzun). Loyihani kichikroq qismlarga bo'lib ko'ring.");

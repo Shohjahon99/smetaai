@@ -258,17 +258,33 @@ export async function generateEstimate(projectId: string) {
     extraAssumptions.push(...comp.notes);
     const items = [...priced, ...comp.added].map((i, idx) => ({ ...i, order: idx }));
 
-    // AI taxminiy narxli qatorlar smetaning katta qismini egallasa — alohida ogohlantirish (LLM mahalliy narxlarni yaxshi bilmaydi)
+    // AI taxminiy narxli qatorlar: LLM mahalliy narxlarni yaxshi bilmaydi va qimmat uskunada ko'p adashadi
+    // (benchmark: ko'targich 200 mln, haqiqiy smetada yo'q). Smetaning 10% idan katta bo'lsa — narx jamiga KIRMAYDI,
+    // qator "narx kiriting" bilan qoladi; AI taklif qilgan narx izohda va farazda ko'rsatiladi.
     const allCost = items.reduce((s, i) => s + lineCost(i), 0);
-    const aiCost = items.filter((i) => !i.normCode).reduce((s, i) => s + lineCost(i), 0);
-    const bigAi = items.filter((i) => !i.normCode && allCost > 0 && lineCost(i) / allCost > 0.1);
-    if (bigAi.length)
+    const bigAi = new Set(items.filter((i) => !i.normCode && allCost > 0 && lineCost(i) / allCost > 0.1));
+    const aiCost = items.filter((i) => !i.normCode && !bigAi.has(i)).reduce((s, i) => s + lineCost(i), 0);
+    const restCost = allCost - [...bigAi].reduce((s, i) => s + lineCost(i), 0);
+    if (bigAi.size)
       extraAssumptions.push({
         severity: "RISK",
-        text: `AI taxminiy narxli qatorlar smetaning ${Math.round((aiCost / allCost) * 100)}% ini tashkil qiladi. Eng kattalari: ${bigAi
-          .map((i) => `${i.name.slice(0, 60)} — ${fmtSum(lineCost(i))} so'm`)
-          .join("; ")}. Bu narxlarni tijorat taklifi yoki joriy resurs narxlari bilan almashtiring.`,
+        text: `AI taxminiy narxi juda katta bo'lgan ${bigAi.size} ta qator smeta jamiga KIRITILMADI (narx 0): ${[...bigAi]
+          .map((i) => `${i.name.slice(0, 60)} — AI taklifi ${fmtSum(lineCost(i))} so'm`)
+          .join("; ")}. Kerak bo'lsa tijorat taklifi yoki joriy narx asosida narx kiriting.`,
       });
+    else if (restCost > 0 && aiCost / restCost > 0.25)
+      extraAssumptions.push({
+        severity: "RISK",
+        text: `AI taxminiy narxli qatorlar smetaning ${Math.round((aiCost / restCost) * 100)}% ini tashkil qiladi — bu narxlarni tijorat taklifi yoki joriy resurs narxlari bilan almashtiring.`,
+      });
+    for (const i of bigAi) {
+      // "... AI taxminiy narxi ishlatildi" farazi endi noto'g'ri — RISK farazi o'rnini bosadi
+      const stale = extraAssumptions.findIndex((a) => a.text.startsWith(`"${i.name}" uchun me'yoriy bazada`));
+      if (stale >= 0) extraAssumptions.splice(stale, 1);
+      i.note = `${i.note} | AI narxi ${fmtSum(i.materialUnit)} so'm/${i.unit} — juda katta, jamiga kiritilmadi: narx kiriting`.slice(0, 500);
+      i.materialUnit = 0;
+      i.confidence = Math.min(i.confidence, 0.2);
+    }
 
     const vol = volumes.finish();
     extraAssumptions.push(...vol.notes);
