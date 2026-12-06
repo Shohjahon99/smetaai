@@ -3,7 +3,7 @@ import { Calculator, LogOut, Plus, Settings } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { logoutAction } from "@/app/actions/auth";
-import { activeEngine, ENGINE_LABEL } from "@/lib/ai/provider";
+import { activeEngine, engineLabel } from "@/lib/ai/provider";
 import { effectivePlan } from "@/lib/plans";
 import { FeedbackWidget } from "@/components/AccountForms";
 
@@ -41,7 +41,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               className={`rounded-full px-3 py-1 text-xs font-semibold ${engine === "DEMO" ? "bg-amber-100 text-amber-800" : "bg-green-100 text-green-800"}`}
               title="Smeta tuzadigan AI (.env dagi AI_PROVIDER)"
             >
-              {ENGINE_LABEL[engine]}
+              {engineLabel()}
             </span>
             <Link href="/tarif" title="Tarif va limitlar" className={`rounded-full px-3 py-1 text-xs font-bold ${plan.code === "PRO" || plan.code === "PROMAX" ? "bg-brand-100 text-brand-700" : "bg-amber-100 text-amber-700"}`}>
               {plan.code === "PROMAX" ? "PRO MAX" : plan.code === "PRO" ? "PRO" : plan.code === "BROKER" ? "BROKER" : "SINOV"}

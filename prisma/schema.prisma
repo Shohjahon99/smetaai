@@ -171,6 +171,7 @@ model NormItem {
   priceRegion  String @default("TAS")  // narxlar qaysi hudud uchun (hudud koeffitsiyenti nisbiy qo'llanadi)
   resources    String @default("[]")   // JSON: 1 birlikka resurs tarkibi [{code,name,unit,qty,kind,price}]
   complete     Boolean @default(true)  // tarkibdagi barcha resurslarga narx topilganmi
+  companions   String @default("[]")   // JSON: hisobga olinmagan materiallar [{key,name,unit,ratio,n}] (ersn.ts Companion)
 }
 
 // Resurslar narxlari (joriy narxlar, hudud va sana bo'yicha)

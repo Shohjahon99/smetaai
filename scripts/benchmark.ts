@@ -4,6 +4,8 @@
  *   npm run benchmark                    — barcha holatlar, AI yangidan ishlaydi (pul sarflanadi)
  *   npm run benchmark -- --only vent,fes — faqat tanlanganlar
  *   npm run benchmark -- --reuse         — AI ni qayta chaqirmay, oxirgi natijani qayta tahlil qilish
+ *   npm run benchmark -- --pdf           — chizmalar PDF holida beriladi (Claude ularni ko'rib o'qiydi).
+ *                                          ⚠ Shtampdagi ismlar yashirilmaydi — PDF API'ga o'zgarishsiz ketadi.
  *
  * Etalon: namunalar/angor/<bo'lim>/ (bv*.xlsx hajmlari + *_vrmu.xlsx narxlari).
  * Chizmalar: namunalar/angor-chizmalar/*.pdf — matni ajratiladi, shaxsiy ismlar yashiriladi, .txt sifatida beriladi.
@@ -41,6 +43,7 @@ const only = (() => {
   return i >= 0 ? new Set(args[i + 1].split(",")) : null;
 })();
 const REUSE = args.includes("--reuse");
+const PDF = args.includes("--pdf");
 
 // ---------- shaxsiy ma'lumotlarni yashirish ----------
 // Ism-familiyalar: "У. ТУРАКУЛОВ", "K.Mamatqulov", "Иванов И.И.", "Шерқулова Муҳайё Ёқуб қизи"
@@ -103,12 +106,13 @@ async function main() {
     if (!REUSE || !project) {
       const docPaths: string[] = [];
       for (const d of c.docs) {
+        if (PDF) { docPaths.push(path.join(DRAW, d)); continue; }
         const txt = redact(await pdfText(path.join(DRAW, d)));
         const p = path.join(OUT, "docs", `${c.id}-${d.replace(/\.pdf$/i, "")}.txt`);
         fs.writeFileSync(p, txt, "utf8");
         docPaths.push(p);
       }
-      const description = `Surxondaryo viloyati, Angor tumani, Kattaqum mahallasi. Qishloq xo'jaligi mahsulotlarini qayta ishlash sexi (yangi qurilish). Faqat "${c.title}" bo'limi bo'yicha lokal smeta tuzing — ilova qilingan chizma (PDF dan olingan matn) asosida. Boshqa bo'limlarni kiritmang.`;
+      const description = `Surxondaryo viloyati, Angor tumani, Kattaqum mahallasi. Qishloq xo'jaligi mahsulotlarini qayta ishlash sexi (yangi qurilish). Faqat "${c.title}" bo'limi bo'yicha lokal smeta tuzing — ilova qilingan chizma${PDF ? "" : " (PDF dan olingan matn)"} asosida. Boshqa bo'limlarni kiritmang.`;
       if (!project) {
         project = await prisma.project.create({
           data: { ownerId: user.id, name: projName, mode: "PRO", objectType: c.objectType, workType: "NEW", region: "SUR", description },
@@ -118,7 +122,7 @@ async function main() {
       }
       await prisma.document.deleteMany({ where: { projectId: project.id } });
       for (const p of docPaths) {
-        await prisma.document.create({ data: { projectId: project.id, fileName: path.basename(p), mimeType: "text/plain", size: fs.statSync(p).size, path: p } });
+        await prisma.document.create({ data: { projectId: project.id, fileName: path.basename(p), mimeType: PDF ? "application/pdf" : "text/plain", size: fs.statSync(p).size, path: p } });
       }
       const t0 = Date.now();
       try {
@@ -199,7 +203,7 @@ async function main() {
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
   const L: string[] = [];
   L.push(`# Smeta AI — aniqlik benchmarki (${stamp})`, "");
-  L.push(`Obyekt: Angor, qishloq xo'jaligi mahsulotlarini qayta ishlash sexi (ekspertizadan o'tgan smeta). Dvigatel: ${ok[0]?.engine ?? "—"}.`, "");
+  L.push(`Obyekt: Angor, qishloq xo'jaligi mahsulotlarini qayta ishlash sexi (ekspertizadan o'tgan smeta). Dvigatel: ${ok[0]?.engine ?? "—"}. Chizmalar: ${PDF ? "PDF (ko'rib o'qiladi)" : "PDF dan olingan matn"}.`, "");
   L.push(`**Umumiy:** haqiqiy ${mln(sumRef)} mln, AI ${mln(sumAi)} mln (${sgn(pct(sumAi, sumRef))}); bo'limlar bo'yicha o'rtacha mutlaq xato **${mape.toFixed(0)}%**.`, "");
   L.push("| Bo'lim | Haqiqiy, mln | AI, mln | Xato | Ishlar qamrovi* | Resurslar qamrovi* | Hajm medianasi | ±25% ichida | AI pozitsiya |");
   L.push("|---|---:|---:|---:|---:|---:|---:|---:|---:|");

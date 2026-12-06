@@ -1,6 +1,7 @@
 /** Barcha AI provayderlari uchun umumiy ko'rsatma — natijalarni solishtirish adolatli bo'lishi uchun bir xil. */
 import "server-only";
-import { baseUnitPrice } from "../units";
+import { baseUnitPrice, normUnit } from "../units";
+import { parseCompanions } from "../ersn";
 import { prisma } from "../db";
 import { SECTIONS, OBJECT_TYPES, WORK_TYPES, labelOf } from "../catalog";
 import { CONDITIONS, condSetFor } from "../conditions";
@@ -11,15 +12,25 @@ const KIND_LABEL: Record<string, string> = { MATERIAL: "material", CABLE: "kabel
 /** Me'yoriy katalog matni — bazadan (ERSN + DEMO me'yorlar + loyiha resurslari narxlari). */
 async function catalogText() {
   const [norms, resources] = await Promise.all([
-    prisma.normItem.findMany({ orderBy: [{ source: "desc" }, { code: "asc" }], select: { code: true, section: true, name: true, unit: true, source: true } }),
+    prisma.normItem.findMany({ orderBy: [{ source: "desc" }, { code: "asc" }], select: { code: true, section: true, name: true, unit: true, source: true, companions: true } }),
     prisma.resourcePrice.findMany({
       where: { project: true },
       orderBy: [{ kind: "asc" }, { name: "asc" }],
-      select: { code: true, name: true, unit: true, kind: true },
+      select: { code: true, name: true, unit: true, kind: true, nameKey: true },
     }),
   ]);
+  const codeByKey = new Map(resources.map((r) => [r.nameKey, r.code]));
+  // hisobga olinmagan materiallar: "⊕ R0012 АРМАТУРА ... ~0.037 t/m³" (analog smetalardan)
+  const compText = (json: string, unit: string) => {
+    const list = parseCompanions(json).filter((c) => codeByKey.has(c.key)).slice(0, 3);
+    return list.length
+      ? " | ⊕ " + list.map((c) => `${codeByKey.get(c.key)} ${c.name.slice(0, 50)} ~${+c.ratio.toPrecision(3)} ${normUnit(c.unit).unit}/${unit}`).join("; ")
+      : "";
+  };
   const normText = SECTIONS.map((s) => {
-    const rows = norms.filter((n) => n.section === s.code).map((n) => `  ${n.code} | ${n.name} | ${n.unit}${n.source === "DEMO" ? " | yiriklashtirilgan" : ""}`);
+    const rows = norms
+      .filter((n) => n.section === s.code)
+      .map((n) => `  ${n.code} | ${n.name} | ${n.unit}${n.source === "DEMO" ? " | yiriklashtirilgan" : ""}${compText(n.companions, n.unit)}`);
     return rows.length ? `[${s.code}] ${s.name}\n${rows.join("\n")}` : "";
   }).filter(Boolean).join("\n");
   const resText = resources.map((r) => `  ${r.code} | ${KIND_LABEL[r.kind] ?? r.kind} | ${r.name} | ${baseUnitPrice(r.unit, 0).unit}`).join("\n");
@@ -36,7 +47,14 @@ Qoidalar:
 - Avval "Е" (qurilish ishlari) yoki "Ц" (uskuna montaji: elektr, aloqa, ventilyatsiya) bilan boshlanadigan ERSN kodlarini tanlang — ular haqiqiy resurs tarkibi va joriy narxlarga ega. "yiriklashtirilgan" belgili kodlarni faqat mos ERSN bo'lmasa ishlating.
 - Uskunalar, kabel-o'tkazgich mahsulotlari va loyiha materiallari (konditsioner, kabel, armatura, plitka...) — ALOHIDA qator sifatida "R" kodli resurslar ro'yxatidan tanlang; kind: uskuna → "EQUIPMENT", kabel → "CABLE", qolgani → "WORK".
 - Uskunani o'rnatish ishi (ERSN) va uskunaning o'zi (R-kod) — ikki alohida qator.
-- Katalogda mos pozitsiya bo'lmasa, normCode = null qiling va estimatedUnitPrice ga 1 birlik uchun bozordagi taxminiy narxni (so'mda, QQSsiz) yozing; confidence ni 0.5 dan past qiling.
+- HISOBGA OLINMAGAN MATERIALLAR: katalogda "⊕" belgili me'yorlar narxiga asosiy material kirmaydi (armatura, metall prokat,
+  profil quvurlar, panellar ...). Bunday ishdan keyin materialni ALOHIDA R-qator qilib qo'shing, miqdorini chizmadagi
+  spetsifikatsiyadan (armatura vedomosti, metall spetsifikatsiyasi) oling. "~" bilan berilgan nisbat — analog obyektdagi
+  qiymat, faqat spetsifikatsiya bo'lmasa ishlating. Qo'shmasangiz tizim analog nisbat bo'yicha o'zi qo'shadi (aniqligi past).
+- Chizmalardagi SPETSIFIKATSIYA va VEDOMOST jadvallari (armatura, metall, eshik-deraza, uskuna, pol/pardoz eksplikatsiyasi)
+  eng aniq manba — hajmni avvalo shulardan oling, keyin o'lchamlardan hisoblang.
+- Katalogda mos pozitsiya bo'lmasa, normCode = null qiling va estimatedUnitPrice ga 1 birlik uchun O'zbekiston bozoridagi taxminiy narxni (so'mda, QQSsiz) yozing; confidence ni 0.5 dan past qiling.
+  Narxni oshirib yubormang: o'rnatish ishi narxiga uskunaning o'zini qo'shmang, bir ishni ikki qatorda takrorlamang. Narxni umuman bilmasangiz estimatedUnitPrice = null.
 - Hajmni chizmadan yoki hujjatdan aniq olgan bo'lsangiz confidence 0.8-0.95; o'lchamlardan hisoblagan bo'lsangiz 0.6-0.8; tavsifdan taxmin qilgan bo'lsangiz 0.3-0.6.
 - HAJMLAR HISOBI (ekspertiza hajm asosini talab qiladi):
   * "variables" — chizma va hujjatlardan olingan asosiy o'lchamlar: perimetrlar, balandliklar, qavatlar soni, maydonlar,
@@ -51,7 +69,10 @@ Qoidalar:
   * Uskuna/resurs soni kabi bevosita sanalgan hajm uchun formula — oddiy son ("6").
   * Birlik koeffitsiyentini unutmang: me'yor birligi "100 m²" bo'lsa ham hajm m² da beriladi (tizim o'zi o'giradi).
 - "note" — qisqa izoh (formula alohida maydonda).
-- Tushib qolishi mumkin bo'lgan ishlarni unutmang: tayyorlov qatlamlari, gidroizolyatsiya, antiseysmik belbog'lar, deraza tokchalari, chiqindi tashish, havozalar.
+- "fromDocs": chizma, hujjat yoki tavsifda ko'rsatilgan ish/material → true. Ko'rsatilmagan, lekin odatda kerak bo'ladi deb
+  o'ylagan ishlaringiz (tayyorlov qatlami, havozalar, ishga tushirish-sozlash, chiqindi tashish, qo'shimcha uskunalar ...) → false.
+  fromDocs = false qatorlar smeta jamiga KIRMAYDI — foydalanuvchiga "tavsiya etiladigan ishlar" sifatida ko'rsatiladi.
+  Ekspertiza chizmada yo'q ishni qabul qilmaydi, shuning uchun shubha bo'lsa false qiling.
 - "assumptions" ro'yxatiga qilgan barcha muhim farazlaringizni yozing: nima aniq emas, nimani taxmin qildingiz, foydalanuvchi nimani tekshirishi kerak. Severity: INFO — ma'lumot uchun, CHECK — tekshirish kerak, RISK — narxga katta ta'sir qilishi mumkin.
 - O'zbekiston seysmik hudud ekanini hisobga oling.
 - "name", "note", "assumptions" matnlari o'zbek tilida (lotin yozuvida); katalogdagi rus tilidagi nomlarni tarjima qilish shart emas.
@@ -98,9 +119,10 @@ export const JSON_EXAMPLE = `{
     {"name": "S_devor_t", "value": "P_tashqi*H_qavat*n_qavat - S_teshik", "unit": "m²", "description": "Tashqi devor sof maydoni", "source": "hisob"}
   ],
   "items": [
-    {"section": "WALLS", "name": "Pishiq g'ishtdan tashqi devor terish", "unit": "m³", "quantity": 100.07, "formula": "S_devor_t*0.38", "normCode": "W-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "devor qalinligi 380 mm"},
-    {"section": "FACADE", "name": "Fasadni suvash", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "F-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": ""},
-    {"section": "OTHER", "name": "Bayroq ustuni o'rnatish", "unit": "dona", "quantity": 1, "formula": "1", "normCode": null, "kind": "WORK", "estimatedUnitPrice": 4500000, "confidence": 0.4, "source": "tavsif", "note": "katalogda yo'q"}
+    {"section": "WALLS", "name": "Pishiq g'ishtdan tashqi devor terish", "unit": "m³", "quantity": 100.07, "formula": "S_devor_t*0.38", "normCode": "W-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "devor qalinligi 380 mm", "fromDocs": true},
+    {"section": "FACADE", "name": "Fasadni suvash", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "F-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "", "fromDocs": true},
+    {"section": "OTHER", "name": "Bayroq ustuni o'rnatish", "unit": "dona", "quantity": 1, "formula": "1", "normCode": null, "kind": "WORK", "estimatedUnitPrice": 4500000, "confidence": 0.4, "source": "tavsif", "note": "katalogda yo'q", "fromDocs": true},
+    {"section": "OTHER", "name": "Havozalar o'rnatish va yechish", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "A-04", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.5, "source": "taxmin", "note": "chizmada ko'rsatilmagan", "fromDocs": false}
   ],
   "assumptions": [
     {"text": "Poydevor chuqurligi 1.5 m deb olindi", "severity": "CHECK"}

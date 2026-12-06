@@ -120,7 +120,39 @@ export interface NormRow {
   code: string; section: string; name: string; unit: string;
   laborUnit: number; machineUnit: number; materialUnit: number;
   keywords: string; priceDate: string; source: string; priceRegion: string; resources: string; complete: boolean;
+  /** JSON Companion[] — Forma 5 da shu me'yordan keyin keladigan hisobga olinmagan materiallar */
+  companions: string;
 }
+/**
+ * Hisobga olinmagan material (loyiha resursi), ERSN qatoridan keyin keladi: beton → armatura, fermalar → profil quvur.
+ * ratio — me'yor hajmining 1 asosiy birligiga (m³, t ...) to'g'ri keladigan resurs miqdori (asosiy birlikda), n — namunalar soni.
+ */
+export interface Companion { key: string; name: string; unit: string; ratio: number; n: number }
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/** Ikki companion ro'yxatini birlashtiradi (bir xil resurs — namunalar soniga qarab o'rtacha). */
+export function mergeCompanions(a: Companion[], b: Companion[]): Companion[] {
+  const out = new Map(a.map((c) => [c.key, { ...c }]));
+  for (const c of b) {
+    const ex = out.get(c.key);
+    if (!ex) out.set(c.key, { ...c });
+    else out.set(c.key, { ...ex, ratio: (ex.ratio * ex.n + c.ratio * c.n) / (ex.n + c.n), n: ex.n + c.n });
+  }
+  return [...out.values()];
+}
+export const parseCompanions = (json: string | null | undefined): Companion[] => {
+  try {
+    const v = JSON.parse(json || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+};
 /** Me'yoriy qatorning loyihadagi uchrashi: hajm normallashtirilgan birlikda (m³, m² ...) */
 export interface NormOccurrence { file: string; code: string; qty: number; name: string; unit: string }
 /** Forma 5 dagi me'yorsiz qator (loyiha resursi: uskuna, material) — hajmlarni solishtirish uchun */
@@ -233,12 +265,15 @@ export async function parseSmetaFiles(files: SmetaFile[], opts: { region: string
   interface Norm { code: string; name: string; rawUnit: string; res: NormRes[]; file: string }
   const norms = new Map<string, Norm>();
   const rawOcc: { file: string; code: string; qty: number; rawUnit: string; name: string }[] = [];
+  const compRaw = new Map<string, Map<string, { name: string; unit: string; ratios: number[] }>>();
   const byNameUnit = new Map<string, PriceEntry>();
   for (const p of prices.values()) byNameUnit.set(`${nameKey(p.name)}|${unitKey(p.unit)}`, p);
 
   for (const f of normFiles) {
     const rows = await readRows(f.data);
     let cur: Norm | null = null;
+    // oxirgi ERSN qatori (hajmi asosiy birlikda) — undan keyingi me'yorsiz qatorlar shu ishning materiallari
+    let lastOcc: { code: string; qty: number } | null = null;
     for (const v of rows) {
       if (/^ИТОГО ПО ЛОКАЛЬНОЙ/i.test(v[0])) break;
       const m = v[1] ? CODE_RE.exec(v[1]) : null;
@@ -249,6 +284,8 @@ export async function parseSmetaFiles(files: SmetaFile[], opts: { region: string
         const minus = /^ВЫЧИТАЕТСЯ/i.test(name);
         if (coef || minus) skipped.push(`${code} (${coef ? "koeffitsiyent bilan" : "ayiriladigan"})`);
         else rawOcc.push({ file: f.name, code, qty: num(v[4] ?? ""), rawUnit: v[3] ?? "", name });
+        const occQty = num(v[4] ?? "") * normUnit(v[3] ?? "").mult;
+        lastOcc = coef || minus || !(occQty > 0) ? null : { code, qty: occQty };
         cur = coef || minus || norms.has(code) ? null : { code, name, rawUnit: v[3] ?? "", res: [], file: f.name };
         if (cur) norms.set(code, cur);
         continue;
@@ -257,7 +294,22 @@ export async function parseSmetaFiles(files: SmetaFile[], opts: { region: string
         // me'yorsiz qator (loyiha resursi): N | nomi | birlik | 1 birlikka | loyiha bo'yicha
         cur = null;
         const q = num(v[v.length - 1]);
-        if (v.length >= 4 && Number.isFinite(q) && !/^[\d.,]+$/.test(v[1])) projectLines.push({ file: f.name, name: v[1], unit: v[2] ?? "", qty: q });
+        // "N | С124-21 | nomi | birlik | ..." — resurs kodi bilan; "N | nomi | birlik | ..." — kodsiz
+        const hasCode = /^[СC]\d+(-\d+)*$/.test(v[1] ?? "") && v.length >= 5;
+        const pName = hasCode ? v[2] : v[1], pUnit = (hasCode ? v[3] : v[2]) ?? "";
+        if (v.length >= 4 && Number.isFinite(q) && !/^[\d.,]+$/.test(pName)) {
+          projectLines.push({ file: f.name, name: pName, unit: pUnit, qty: q });
+          // "Е310-1005 ... К=0,49" kabi koeffitsiyentli ish qatorlari material emas
+          if (lastOcc && q > 0 && !/^[ЕEЦ]\d/.test(pName) && !/^[ЕEЦ]\d/.test(v[1] ?? "")) {
+            const u = normUnit(pUnit);
+            const key = priceKey(pName, pUnit);
+            const byCode = compRaw.get(lastOcc.code) ?? new Map();
+            const c = byCode.get(key) ?? { name: pName, unit: pUnit, ratios: [] };
+            c.ratios.push((q * u.mult) / lastOcc.qty);
+            byCode.set(key, c);
+            compRaw.set(lastOcc.code, byCode);
+          }
+        }
         continue;
       }
       if (!cur || !/^\d+\.\d+$/.test(v[0]) || v.length < 6) continue;
@@ -299,6 +351,9 @@ export async function parseSmetaFiles(files: SmetaFile[], opts: { region: string
       priceRegion: opts.region,
       resources: JSON.stringify(n.res.map((r) => ({ ...r, qty: r.qty / mult }))),
       complete: missing === 0 && n.res.length > 0,
+      companions: JSON.stringify(
+        [...(compRaw.get(n.code)?.entries() ?? [])].map(([key, c]) => ({ key, name: c.name, unit: c.unit, ratio: median(c.ratios), n: c.ratios.length })),
+      ),
     };
   });
 
@@ -344,7 +399,10 @@ export async function saveParseResult(prisma: PrismaClient, r: ParseResult, opts
   for (const n of r.norms) {
     const ex = await prisma.normItem.findUnique({ where: { code: n.code }, select: { code: true } });
     if (!ex) normsNew++;
-    await prisma.normItem.upsert({ where: { code: n.code }, update: n, create: n });
+    // companionlar boshqa obyektlar smetalaridan ham to'planadi — ustiga yozilmaydi, birlashtiriladi
+    const prev = ex ? await prisma.normItem.findUnique({ where: { code: n.code }, select: { companions: true } }) : null;
+    const data = prev ? { ...n, companions: JSON.stringify(mergeCompanions(parseCompanions(prev.companions), parseCompanions(n.companions))) } : n;
+    await prisma.normItem.upsert({ where: { code: n.code }, update: data, create: data });
   }
   return { pricesCreated: created, pricesUpdated: updated, norms: r.norms.length, normsNew };
 }

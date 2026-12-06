@@ -14,6 +14,11 @@ export interface DraftItem {
   note: string;
   /** Hajm formulasi asosiy o'lchamlar nomlari bilan (formula.ts sintaksisi). Bo'lsa — hajm shundan hisoblanadi. */
   formula?: string;
+  /**
+   * Ish chizma/hujjatda ko'rsatilganmi (yoki foydalanuvchi tavsifida aniq so'ralganmi).
+   * false — AI "odatda kerak bo'ladi" deb taklif qilgan ish: smeta jamiga kirmaydi, tavsiya sifatida ko'rsatiladi.
+   */
+  fromDocs?: boolean;
 }
 
 /** Hajmlar hisobi: chizmadan olingan asosiy o'lcham (perimetr, balandlik, qavatlar soni ...). */

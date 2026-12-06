@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "./db";
 import { baseUnitPrice } from "./units";
+import { parseCompanions } from "./ersn";
 
 /**
  * Narxlar kitobi: kod (ERSN "Е....", DEMO "W-01", resurs "R0001") → 1 birlik narxi loyiha hududi uchun.
@@ -70,7 +71,17 @@ export async function loadPriceBook(projectRegion: string) {
     return null;
   }
 
-  return { price, targetCoef: target };
+  const resByKey = new Map<string, (typeof resources)[number]>();
+  for (const r of resources) if (!resByKey.has(r.nameKey)) resByKey.set(r.nameKey, r); // eng yangi sana birinchi
+
+  /** ERSN me'yorining hisobga olinmagan materiallari, bazadagi resurs kodi bilan (narxi yo'q bo'lsa resCode = null). */
+  function companions(code: string) {
+    const n = normByCode.get(code);
+    if (!n) return [];
+    return parseCompanions(n.companions).map((c) => ({ ...c, resCode: resByKey.get(c.key)?.code ?? null }));
+  }
+
+  return { price, companions, targetCoef: target };
 }
 
 /** Qo'lda qo'shish ro'yxati uchun: me'yorlar + loyiha resurslari. */

@@ -39,6 +39,9 @@ const DraftSchema = z.object({
       source: z.string().describe("Hajm qayerdan olindi: hujjat nomi/varaq/tavsif"),
       note: z.string().describe("Qisqa izoh (formula alohida maydonda)"),
       formula: z.string().describe("Hajm formulasi o'lcham nomlari bilan, masalan \"P_tashqi*H_qavat*n_qavat - S_teshik\"; uskuna soni kabi oddiy son bo'lsa son"),
+      fromDocs: z
+        .boolean()
+        .describe("true — ish chizma/hujjat/tavsifda ko'rsatilgan; false — ko'rsatilmagan, lekin odatda kerak deb taklif qilinyapti (smeta jamiga kirmaydi)"),
     }),
   ),
   assumptions: z.array(
@@ -55,18 +58,28 @@ const DraftSchema = z.object({
     .describe("SRN 4.02.00-25 ish sharoiti — faqat tavsif yoki hujjatlarda aniq dalil bo'lsa"),
 });
 
+/**
+ * Anthropic klienti. Kalit workspace'ga biriktirilmagan bo'lsa (tashkilot darajasidagi kalit), .env ANTHROPIC_WORKSPACE_ID
+ * dagi workspace ishlatiladi — aks holda API 400 "not scoped to a workspace" qaytaradi.
+ */
+export function anthropicClient() {
+  const ws = (process.env.ANTHROPIC_WORKSPACE_ID ?? "").trim();
+  return new Anthropic(ws ? { defaultHeaders: { "anthropic-workspace-id": ws } } : {});
+}
+
 export function claudeAvailable() {
   return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
 export async function runClaude(input: ProjectInput, docBlocks: Anthropic.Beta.BetaContentBlockParam[]): Promise<Draft> {
-  const client = new Anthropic();
+  const client = anthropicClient();
   const systemPrompt = await getSystemPrompt();
 
   const response = await client.beta.messages.parse(
     {
       model: MODEL,
-      max_tokens: 16000,
+      // PRO: katta bo'limlar (umumqurilish 60+ pozitsiya, hajmlar hisobi) + fikrlash 16k ga sig'maydi — javob kesilib JSON buziladi
+      max_tokens: input.mode === "BROKER" ? 16000 : 64000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       thinking: { type: "adaptive" },
@@ -77,8 +90,13 @@ export async function runClaude(input: ProjectInput, docBlocks: Anthropic.Beta.B
       system: [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: [...docBlocks, { type: "text", text: buildTask(input, docBlocks.length > 0) }] }],
     },
-    { timeout: 10 * 60 * 1000 },
-  );
+    { timeout: 20 * 60 * 1000 },
+  ).catch((e: unknown) => {
+    // kesilgan javob — SDK JSON'ni o'qiy olmaydi (stop_reason tekshiruvigacha yetmaydi)
+    if (e instanceof Error && /Failed to parse structured output/.test(e.message))
+      throw new Error("AI javobi to'liq kelmadi (juda uzun). Loyihani kichikroq qismlarga bo'lib ko'ring.");
+    throw e;
+  });
 
   if (response.stop_reason === "refusal") {
     throw new Error("AI so'rovni bajarishdan bosh tortdi. Hujjatlarni tekshirib qayta urinib ko'ring.");

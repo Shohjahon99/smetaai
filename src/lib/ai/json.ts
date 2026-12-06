@@ -1,11 +1,11 @@
 import "server-only";
-import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
-import { activeEngine, type Engine } from "./provider";
+import { engineFor, type Engine } from "./provider";
+import { anthropicClient } from "./claude";
 
 /**
  * Umumiy "matn → JSON" AI chaqiruvi (auditor va boshqa yordamchi vazifalar uchun).
- * Faol dvigatelni ishlatadi (.env AI_PROVIDER); DEMO rejimida null qaytaradi.
+ * Matnli yordamchi vazifa — ikkala kalit bo'lsa DeepSeek (provider.ts engineFor); DEMO rejimida null qaytaradi.
  */
 export async function aiJson<T>(
   system: string,
@@ -13,7 +13,7 @@ export async function aiJson<T>(
   schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   maxTokens = 32000,
 ): Promise<{ data: T; engine: Engine } | null> {
-  const engine = activeEngine();
+  const engine = engineFor("AUDIT");
   if (engine === "DEMO") return null;
   const raw = engine === "CLAUDE" ? await claudeText(system, user, maxTokens) : await deepseekText(system, user, maxTokens);
   const parsed = schema.safeParse(JSON.parse(extractJson(raw)));
@@ -29,7 +29,7 @@ function extractJson(t: string) {
 }
 
 async function claudeText(system: string, user: string, maxTokens: number) {
-  const client = new Anthropic();
+  const client = anthropicClient();
   const msg = await client.messages
     .stream({
       model: "claude-opus-5-5",

@@ -7,11 +7,91 @@ import { documentsToBlocks, documentsToChatParts } from "./input";
 import { runClaude } from "./claude";
 import { runDeepseek } from "./deepseek";
 import { runDemo } from "./demo";
-import { activeEngine } from "./provider";
+import { engineFor } from "./provider";
 import type { Draft, DraftAssumption, ProjectInput } from "./types";
 import { evalFormula, evalVars, NAME_RE, RESERVED } from "../formula";
 import { condSetFor, conditionOf, splitCodes } from "../conditions";
 import { defaultCpSettings, resolveCp, type CpSettings } from "../overheads";
+import { nameKey } from "../ersn";
+import { normUnit } from "../units";
+
+const fmtSum = (v: number) => Math.round(v).toLocaleString("ru-RU");
+const lineCost = (i: { quantity: number; laborUnit: number; machineUnit: number; materialUnit: number }) =>
+  i.quantity * (i.laborUnit + i.machineUnit + i.materialUnit);
+
+type PriceBook = Awaited<ReturnType<typeof loadPriceBook>>;
+interface PricedItem {
+  order: number; section: string; name: string; unit: string; quantity: number; formula: string; source: string;
+  normCode: string | null; kind: string; laborUnit: number; machineUnit: number; materialUnit: number; confidence: number; note: string;
+}
+
+/** Bir xil material oilasi (diametri/o'lchami farq qiladi): "ГОРЯЧЕКАТАННАЯ АРМАТУРНАЯ СТАЛЬ ... 12 ММ" → "ГОРЯЧЕКАТАННАЯАРМАТ" */
+const family = (name: string) => nameKey(name).replace(/\d/g, "").slice(0, 20);
+const BULK_UNITS = new Set(["m³", "m²", "m", "t", "kg", "km"]);
+
+/**
+ * Hisobga olinmagan materiallar (ersn.ts Companion): AI ERSN ishini qo'yib, uning materialini (armatura, profil quvur ...)
+ * alohida qator qilmagan bo'lsa — analog smetadagi nisbat bo'yicha qo'shiladi. Faqat og'irlik/uzunlik/maydon birlikdagi
+ * materiallar (dona/komplektli buyumlar obyektga xos — ular faqat eslatiladi). Shu oiladan biror qator bo'lsa — qo'shilmaydi.
+ */
+function addCompanions(items: PricedItem[], book: PriceBook) {
+  const notes: DraftAssumption[] = [];
+  const present = new Set(items.map((i) => family(i.name)));
+  const armaturaPresent = items.some((i) => /armatur|арматур/i.test(i.name));
+  const need = new Map<string, { name: string; unit: string; resCode: string; qty: number; n: number; section: string; parts: string[]; formulas: string[] }>();
+  const hints = new Set<string>();
+  for (const it of items) {
+    if (!it.normCode || !/^[ЕЦ]/.test(it.normCode)) continue;
+    for (const c of book.companions(it.normCode)) {
+      const fam = family(c.name);
+      if (present.has(fam) || (armaturaPresent && /АРМАТУР/.test(c.name.toUpperCase()))) continue;
+      const u = normUnit(c.unit).unit;
+      if (!c.resCode || !BULK_UNITS.has(u)) {
+        hints.add(c.name.slice(0, 80));
+        continue;
+      }
+      const e = need.get(c.key) ?? { name: c.name, unit: u, resCode: c.resCode, qty: 0, n: c.n, section: it.section, parts: [], formulas: [] };
+      e.qty += it.quantity * c.ratio;
+      e.parts.push(`${it.normCode}: ${+c.ratio.toPrecision(3)} ${u}/${it.unit}`);
+      e.formulas.push(it.formula ? `(${it.formula})*${+c.ratio.toPrecision(4)}` : "");
+      need.set(c.key, e);
+    }
+  }
+  const added: PricedItem[] = [];
+  for (const e of need.values()) {
+    const p = book.price(e.resCode);
+    if (!p || p.unit !== e.unit || !(e.qty > 0)) continue;
+    const qty = +e.qty.toPrecision(4);
+    added.push({
+      order: 0,
+      section: e.section,
+      name: p.name.slice(0, 300),
+      unit: p.unit,
+      quantity: qty,
+      // ish hajmlari formulali bo'lsa — material hajmi ham ulardan kelib chiqadi (vedomost bilan bog'liq qoladi)
+      formula: e.formulas.every(Boolean) ? e.formulas.join(" + ").slice(0, 500) : "",
+      source: `analog smeta (${e.n} ta namuna)`,
+      normCode: p.code,
+      kind: p.kind,
+      laborUnit: p.laborUnit,
+      machineUnit: p.machineUnit,
+      materialUnit: p.materialUnit,
+      confidence: 0.35,
+      note: `Hisobga olinmagan material — analog nisbat: ${e.parts.slice(0, 3).join("; ")}. Chizma spetsifikatsiyasi bo'yicha aniqlang.`.slice(0, 500),
+    });
+  }
+  if (added.length)
+    notes.push({
+      severity: "CHECK",
+      text: `${added.length} ta hisobga olinmagan material avtomatik qo'shildi (AI alohida qator qilmagan; jami ${fmtSum(added.reduce((s, i) => s + lineCost(i), 0))} so'm): ${added.slice(0, 5).map((i) => i.name.slice(0, 50)).join("; ")}${added.length > 5 ? " ..." : ""}. Miqdor analog smetadagi nisbatdan — chizmadagi armatura/metall spetsifikatsiyasi bilan solishtiring.`,
+    });
+  if (hints.size)
+    notes.push({
+      severity: "CHECK",
+      text: `Analog smetalarda shu ishlar bilan birga quyidagi materiallar ham bor edi, bu smetada yo'q: ${[...hints].slice(0, 6).join("; ")}${hints.size > 6 ? " ..." : ""}. Loyihada kerak bo'lsa qo'shing.`,
+    });
+  return { added, notes };
+}
 
 /**
  * AI bergan asosiy o'lchamlar va formulalarni tekshirish: noto'g'ri nomlar tashlanadi, formulasi hisoblanmagan
@@ -81,7 +161,9 @@ export async function generateEstimate(projectId: string) {
       description: project.description,
       area: project.area,
     };
-    const engine = activeEngine();
+    // chizma (PDF/rasm) bor yoki to'liq PRO smeta — Claude; hujjatsiz/matnli tezkor Broker smeta — DeepSeek
+    const visual = project.documents.some((d) => d.mimeType === "application/pdf" || d.mimeType.startsWith("image/") || /\.pdf$/i.test(d.fileName));
+    const engine = engineFor(input.mode === "PRO" || visual ? "SMETA_DOCS" : "SMETA_QUICK");
     const inputWarnings: DraftAssumption[] = [];
     let draft: Draft;
     if (engine === "CLAUDE") {
@@ -102,7 +184,23 @@ export async function generateEstimate(projectId: string) {
     const bases = new Set<string>();
 
     const volumes = prepareVolumes(draft);
-    const items = draft.items
+    // Chizmada ko'rsatilmagan, AI "odatda kerak" deb taklif qilgan ishlar — jamiga kirmaydi, tavsiya sifatida
+    const suggested = draft.items.filter((i) => i.fromDocs === false && i.quantity > 0);
+    if (suggested.length) {
+      const est = (i: (typeof suggested)[number]) => {
+        const p = book.price(i.normCode);
+        return i.quantity * (p ? p.laborUnit + p.machineUnit + p.materialUnit : i.estimatedUnitPrice ?? 0);
+      };
+      extraAssumptions.push({
+        severity: "CHECK",
+        text: `Tavsiya etiladigan ishlar (chizmada ko'rsatilmagan, smeta jamiga KIRITILMAGAN; jami taxm. ${fmtSum(suggested.reduce((s, i) => s + est(i), 0))} so'm): ${suggested
+          .slice(0, 12)
+          .map((i) => `${i.name.slice(0, 70)} — ${+i.quantity.toFixed(2)} ${i.unit}${i.normCode ? ` (${i.normCode})` : ""}`)
+          .join("; ")}${suggested.length > 12 ? " ..." : ""}. Kerak bo'lsa asosini yozib qo'lda qo'shing.`.slice(0, 2000),
+      });
+    }
+    const priced: PricedItem[] = draft.items
+      .filter((i) => i.fromDocs !== false)
       .map((i) => ({ ...i, ...volumes.resolve(i.formula, i.quantity) }))
       .filter((i) => Number.isFinite(i.quantity) && i.quantity > 0)
       .map((i, idx) => {
@@ -153,6 +251,23 @@ export async function generateEstimate(projectId: string) {
           confidence: Math.min(confidence, 0.4),
           note: `${i.note} [AI taxminiy narx]`.slice(0, 500),
         };
+      });
+
+    const comp = addCompanions(priced, book);
+    for (const a of comp.added) if (a.normCode) bases.add(book.price(a.normCode)!.base);
+    extraAssumptions.push(...comp.notes);
+    const items = [...priced, ...comp.added].map((i, idx) => ({ ...i, order: idx }));
+
+    // AI taxminiy narxli qatorlar smetaning katta qismini egallasa — alohida ogohlantirish (LLM mahalliy narxlarni yaxshi bilmaydi)
+    const allCost = items.reduce((s, i) => s + lineCost(i), 0);
+    const aiCost = items.filter((i) => !i.normCode).reduce((s, i) => s + lineCost(i), 0);
+    const bigAi = items.filter((i) => !i.normCode && allCost > 0 && lineCost(i) / allCost > 0.1);
+    if (bigAi.length)
+      extraAssumptions.push({
+        severity: "RISK",
+        text: `AI taxminiy narxli qatorlar smetaning ${Math.round((aiCost / allCost) * 100)}% ini tashkil qiladi. Eng kattalari: ${bigAi
+          .map((i) => `${i.name.slice(0, 60)} — ${fmtSum(lineCost(i))} so'm`)
+          .join("; ")}. Bu narxlarni tijorat taklifi yoki joriy resurs narxlari bilan almashtiring.`,
       });
 
     const vol = volumes.finish();
