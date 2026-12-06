@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { createSession, destroySession, hashPassword, verifyPassword } from "@/lib/auth";
+import { notifyNewUser } from "@/lib/notify";
 
 export type FormState = { error?: string } | undefined;
 
@@ -46,6 +47,7 @@ export async function registerAction(_: FormState, fd: FormData): Promise<FormSt
   const user = await prisma.user.create({
     data: { name, email, phone: phone || null, passwordHash: await hashPassword(password), plan, planUntil, inviteCode: invite || null },
   });
+  notifyNewUser(user);
   await createSession({ id: user.id, name: user.name, email: user.email });
   redirect("/dashboard");
 }

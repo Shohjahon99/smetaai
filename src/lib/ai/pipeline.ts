@@ -5,7 +5,7 @@ import { DEFAULT_RATES } from "../calc";
 import { loadPriceBook } from "../pricing";
 import { documentsToBlocks, documentsToChatParts } from "./input";
 import { runClaude } from "./claude";
-import { runDeepseek } from "./deepseek";
+import { runDeepseek, deepseekAvailable } from "./deepseek";
 import { runDemo } from "./demo";
 import { engineFor } from "./provider";
 import type { Draft, DraftAssumption, ProjectInput } from "./types";
@@ -14,6 +14,12 @@ import { condSetFor, conditionOf, splitCodes } from "../conditions";
 import { defaultCpSettings, resolveCp, type CpSettings } from "../overheads";
 import { nameKey } from "../ersn";
 import { normUnit } from "../units";
+import { matchSrn, fillSrnPrices } from "../norm-match";
+
+/** yiriklashtirilgan (DEMO) pozitsiyalarni ham SRN resurs me'yoriga almashtirish (SRN_REPLACE_DEMO=0 — o'chirish) */
+const SRN_REPLACE_DEMO = process.env.SRN_REPLACE_DEMO !== "0";
+/** SRN_MATCH=0 — SRN ga bog'lashni butunlay o'chirish (benchmark A/B uchun) */
+const SRN_MATCH = process.env.SRN_MATCH !== "0";
 
 const fmtSum = (v: number) => Math.round(v).toLocaleString("ru-RU");
 const lineCost = (i: { quantity: number; laborUnit: number; machineUnit: number; materialUnit: number }) =>
@@ -163,24 +169,76 @@ export async function generateEstimate(projectId: string) {
     };
     // chizma (PDF/rasm) bor yoki to'liq PRO smeta — Claude; hujjatsiz/matnli tezkor Broker smeta — DeepSeek
     const visual = project.documents.some((d) => d.mimeType === "application/pdf" || d.mimeType.startsWith("image/") || /\.pdf$/i.test(d.fileName));
-    const engine = engineFor(input.mode === "PRO" || visual ? "SMETA_DOCS" : "SMETA_QUICK");
+    let engine = engineFor(input.mode === "PRO" || visual ? "SMETA_DOCS" : "SMETA_QUICK");
     const inputWarnings: DraftAssumption[] = [];
     let draft: Draft;
-    if (engine === "CLAUDE") {
-      const { blocks } = await documentsToBlocks(project.documents);
-      draft = await runClaude(input, blocks);
-    } else if (engine === "DEEPSEEK") {
+    const viaDeepseek = async () => {
       const { parts, warnings } = await documentsToChatParts(project.documents);
       warnings.forEach((text) => inputWarnings.push({ text, severity: "RISK" }));
-      draft = await runDeepseek(input, parts);
+      return runDeepseek(input, parts);
+    };
+    if (engine === "CLAUDE") {
+      try {
+        const { blocks } = await documentsToBlocks(project.documents);
+        draft = await runClaude(input, blocks);
+      } catch (e) {
+        // Claude ishlamasa (kredit tugagan, limit, tarmoq ...) — DeepSeek bilan davom etamiz
+        if (!deepseekAvailable()) throw e;
+        console.error("[smeta] Claude xatosi, DeepSeek'ga o'tildi:", e);
+        engine = "DEEPSEEK";
+        inputWarnings.push({
+          severity: "CHECK",
+          text: `Claude AI vaqtincha ishlamadi (${String((e as Error)?.message ?? e).slice(0, 160)}) — smeta DeepSeek AI bilan tuzildi. Chizmalar matn sifatida o'qildi: rasm/skan sahifalardagi ma'lumotlarni tekshiring.`,
+        });
+        draft = await viaDeepseek();
+      }
+    } else if (engine === "DEEPSEEK") {
+      draft = await viaDeepseek();
     } else {
       const { textForDemo } = await documentsToBlocks(project.documents);
       draft = runDemo(input, textForDemo);
     }
 
-    const book = await loadPriceBook(project.region);
+    let book = await loadPriceBook(project.region);
     const sectionCodes = new Set(SECTIONS.map((s) => s.code));
     const extraAssumptions: DraftAssumption[] = [...inputWarnings];
+
+    // SRN smeta-resurs normalariga bog'lash: AI katalogda topa olmagan (yoki yiriklashtirilgan DEMO) ishlar
+    try {
+      const want = draft.items
+        .map((it, idx) => ({ it, idx }))
+        .filter(({ it }) => {
+          if (it.fromDocs === false || !(it.quantity > 0) || it.kind === "EQUIPMENT" || it.kind === "CABLE") return false;
+          if (it.normCode?.trim().startsWith("R")) return false;
+          const p = book.price(it.normCode);
+          return !p || (SRN_REPLACE_DEMO && p.base.startsWith("DEMO"));
+        });
+      if (want.length && SRN_MATCH) {
+        const m = await matchSrn(want.map(({ it, idx }) => ({ idx, name: it.name, unit: it.unit, note: it.note, section: it.section })));
+        if (m.size) {
+          const info = await fillSrnPrices([...m.values()].map((x) => x.code));
+          let aiPriced = 0, gaps = 0;
+          for (const [idx, x] of m) {
+            const it = draft.items[idx];
+            const inf = info.get(x.code);
+            const was = it.normCode;
+            it.normCode = x.code;
+            const tags = [`SRN ${x.code}`, was ? `AI kodi ${was} o'rniga` : "", inf?.aiCount ? `${inf.aiCount} ta resurs narxi AI taxmini (${Math.round(inf.aiShare * 100)}%)` : "", inf?.missing ? `${inf.missing} ta resurs narxsiz` : ""];
+            it.note = `${it.note} [${tags.filter(Boolean).join("; ")}]`;
+            it.confidence = Math.min(it.confidence, inf && (inf.aiShare > 0.3 || inf.missing) ? 0.5 : 0.7);
+            if (inf?.aiCount) aiPriced++;
+            if (inf?.missing) gaps++;
+          }
+          book = await loadPriceBook(project.region);
+          extraAssumptions.push({
+            severity: aiPriced || gaps ? "CHECK" : "INFO",
+            text: `${m.size} ta ish SRN smeta-resurs normalariga (tmsiti.uz) avtomatik bog'landi.${aiPriced ? ` Ulardan ${aiPriced} tasida mashina/material narxlarining bir qismi AI taxmini — joriy narxlar bilan tekshiring.` : ""}${gaps ? ` ${gaps} tasida ayrim resurslar narxsiz qoldi.` : ""}`,
+          });
+        }
+      }
+    } catch (e) {
+      extraAssumptions.push({ severity: "CHECK", text: `SRN me'yorlariga bog'lash bajarilmadi: ${(e as Error).message.slice(0, 200)}` });
+    }
     const bases = new Set<string>();
 
     const volumes = prepareVolumes(draft);

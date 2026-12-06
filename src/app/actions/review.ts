@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { requireAdmin } from "@/lib/admin";
 import { checkLimit, effectivePlan } from "@/lib/plans";
 import { isReviewer } from "@/lib/review";
+import { notifyReviewRequest } from "@/lib/notify";
 
 /** Egasi va oxirgi versiya */
 async function ownLatest(estimateId: string) {
@@ -50,6 +51,7 @@ export async function submitForReviewAction(estimateId: string) {
     where: { id: est.id },
     data: { reviewStatus: "PENDING", submittedAt: est.submittedAt ?? new Date(), reviewerId: null, reviewerName: "", reviewedAt: null },
   });
+  notifyReviewRequest(est.id);
   done(est.projectId);
 }
 

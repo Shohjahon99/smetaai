@@ -9,6 +9,7 @@ import { runAudit, auditDigest, countBySeverity, type AuditOptions } from "@/lib
 import { aiAuditReview } from "@/lib/ai/audit-review";
 import { checkLimit } from "@/lib/plans";
 import type { Rates } from "@/lib/calc";
+import { notifyAudit } from "@/lib/notify";
 
 const RATE_KEYS: (keyof Rates)[] = ["transportMatPct", "contractorPct", "insurancePct", "customerPct", "contingencyPct", "vatPct"];
 
@@ -77,6 +78,7 @@ export async function createAuditAction(fd: FormData): Promise<{ error: string }
     },
   });
   revalidatePath("/audit");
+  notifyAudit(audit.id);
   return { id: audit.id };
 }
 

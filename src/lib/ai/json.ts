@@ -15,7 +15,22 @@ export async function aiJson<T>(
 ): Promise<{ data: T; engine: Engine } | null> {
   const engine = engineFor("AUDIT");
   if (engine === "DEMO") return null;
-  const raw = engine === "CLAUDE" ? await claudeText(system, user, maxTokens) : await deepseekText(system, user, maxTokens);
+  let raw: string;
+  if (engine === "CLAUDE") {
+    try {
+      raw = await claudeText(system, user, maxTokens);
+    } catch (e) {
+      // Claude ishlamasa (kredit, limit, tarmoq) — DeepSeek kaliti bo'lsa u bilan
+      if (!process.env.DEEPSEEK_API_KEY) throw e;
+      console.error("[aiJson] Claude xatosi, DeepSeek'ga o'tildi:", e);
+      raw = await deepseekText(system, user, maxTokens);
+      return parse(raw, schema, "DEEPSEEK");
+    }
+  } else raw = await deepseekText(system, user, maxTokens);
+  return parse(raw, schema, engine);
+}
+
+function parse<T>(raw: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, engine: Engine) {
   const parsed = schema.safeParse(JSON.parse(extractJson(raw)));
   if (!parsed.success) throw new Error(`AI javobi kutilgan tuzilishda emas: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`);
   return { data: parsed.data, engine };

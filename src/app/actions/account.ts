@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/auth";
 import { requireAdmin } from "@/lib/admin";
 import { PLANS, type PlanCode } from "@/lib/plans";
 import { activatePayment } from "@/lib/billing";
+import { notifyFeedback, notifyPayment } from "@/lib/notify";
 
 const pctOrNull = z.preprocess(
   (v) => (v === "" || v == null ? null : Number(String(v).replace(",", "."))),
@@ -44,9 +45,10 @@ export async function sendFeedbackAction(_: unknown, fd: FormData): Promise<{ ok
   const text = String(fd.get("text") ?? "").trim().slice(0, 3000);
   if (text.length < 3) return { error: "Fikringizni yozing" };
   const r = Number(fd.get("rating"));
-  await prisma.feedback.create({
+  const fb = await prisma.feedback.create({
     data: { userId: user.id, text, page: String(fd.get("page") ?? "").slice(0, 200), rating: r >= 1 && r <= 5 ? r : null },
   });
+  notifyFeedback(user.id, fb);
   return { ok: true };
 }
 
@@ -61,9 +63,10 @@ export async function requestPaymentAction(fd: FormData) {
   if (plan !== "BROKER" && plan !== "PRO" && plan !== "PROMAX") throw new Error("Tarif noto'g'ri");
   const open = await prisma.payment.findFirst({ where: { userId: user.id, status: "PENDING" } });
   if (open) await prisma.payment.update({ where: { id: open.id }, data: { status: "CANCELLED" } });
-  await prisma.payment.create({
+  const pay = await prisma.payment.create({
     data: { userId: user.id, plan, months, amount: PLANS[plan].priceMonth * months, provider: "MANUAL" },
   });
+  notifyPayment(pay.id, "REQUESTED");
   revalidatePath("/tarif");
 }
 

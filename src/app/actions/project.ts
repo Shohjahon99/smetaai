@@ -12,6 +12,8 @@ import { REPAIR_NEW_NORM, SPECIALS, condSetFor, demolitionOf, specialOf, validat
 import { RATE_FIELDS } from "@/lib/calc";
 import { WINTER_REGIONS, resolveCp, tempTypeOf, winterTypeOf } from "@/lib/overheads";
 import { loadPriceBook } from "@/lib/pricing";
+import { fillSrnPrices } from "@/lib/norm-match";
+import { srnToErsn } from "@/lib/srn";
 import { assertEditable } from "@/lib/review";
 import { PRICE_RULES, priceRuleOf } from "@/lib/price-rules";
 
@@ -131,6 +133,8 @@ export async function addNormItemAction(estimateId: string, normCode: string, qu
   const q = num(quantity);
   if (!est || !q) throw new Error("Ma'lumot noto'g'ri");
   assertEditable(est);
+  normCode = srnToErsn(normCode.trim()); // "06-01-001-22" → "Е0601-001-22"
+  await fillSrnPrices([normCode]); // SRN: narxi yo'q resurslar AI taxmini bilan (keshdan)
   const priced = (await loadPriceBook(est.project.region)).price(normCode);
   if (!priced) throw new Error("Kod topilmadi");
   const max = await prisma.estimateItem.aggregate({ where: { estimateId }, _max: { order: true } });

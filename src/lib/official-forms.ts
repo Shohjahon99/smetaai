@@ -78,8 +78,8 @@ function explode(it: EstimateItem, norm: { resources: string; source: string } |
   };
   const kindGroup: Group = it.kind === "EQUIPMENT" ? "EQUIPMENT" : it.kind === "CABLE" ? "CABLE" : "PROJECT";
 
-  if (norm && norm.source === "ERSN") {
-    const res = (JSON.parse(norm.resources) as NormRes[]).filter((r) => r.qty > 0);
+  if (norm && (norm.source === "ERSN" || norm.source === "SRN")) {
+    const res = (JSON.parse(norm.resources) as NormRes[]).filter((r) => r.qty > 0 && r.kind !== "LABOR_MACH"); // mashinistlar — mashina narxi ichida
     const sum = (k: (r: NormRes) => boolean) => res.filter(k).reduce((s, r) => s + r.qty * (r.price ?? 0), 0);
     const isL = (r: NormRes) => r.kind === "LABOR", isM = (r: NormRes) => r.kind === "MACHINE", isMat = (r: NormRes) => !isL(r) && !isM(r);
     const parts: [Group, (r: NormRes) => boolean, number][] = [["LABOR", isL, it.laborUnit], ["MACHINE", isM, it.machineUnit], ["MATERIAL", isMat, it.materialUnit]];

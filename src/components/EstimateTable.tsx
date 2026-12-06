@@ -374,6 +374,12 @@ export function EstimateTable({
             <option value="">+ Me'yor (ERSN) yoki resurs qo'shish...</option>
             {norms.map((nm) => <option key={nm.code} value={nm.code}>{nm.code} — {nm.name} ({nm.unit})</option>)}
           </select>
+          <input
+            value={norms.some((n) => n.code === addCode) ? "" : addCode}
+            onChange={(e) => setAddCode(e.target.value.trim())}
+            placeholder="yoki SRN kodi: Е0601-001-22"
+            className="input w-52"
+          />
           <input value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="Hajm" className="input w-28" />
           <button
             className="btn-ghost"

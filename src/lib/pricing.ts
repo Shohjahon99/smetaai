@@ -48,7 +48,12 @@ export async function loadPriceBook(projectRegion: string) {
         laborUnit: n.laborUnit * f,
         machineUnit: n.machineUnit * f,
         materialUnit: n.materialUnit * f,
-        base: n.source === "ERSN" ? `ERSN, joriy narxlar ${n.priceRegion} ${n.priceDate}` : `DEMO yiriklashtirilgan ${n.priceDate}`,
+        base:
+          n.source === "ERSN"
+            ? `ERSN, joriy narxlar ${n.priceRegion} ${n.priceDate}`
+            : n.source === "SRN"
+              ? `SRN resurs normalari (tmsiti.uz), narxlar ${n.priceRegion} ${n.priceDate}${n.complete ? "" : " + AI taxmini"}`
+              : `DEMO yiriklashtirilgan ${n.priceDate}`,
       };
     }
     const r = resByCode.get(code.toUpperCase());
@@ -84,10 +89,10 @@ export async function loadPriceBook(projectRegion: string) {
   return { price, companions, targetCoef: target };
 }
 
-/** Qo'lda qo'shish ro'yxati uchun: me'yorlar + loyiha resurslari. */
+/** Qo'lda qo'shish ro'yxati uchun: me'yorlar + loyiha resurslari (SRN — 11 ming, ro'yxatga sig'maydi: kod bilan qo'shiladi). */
 export async function catalogOptions() {
   const [norms, resources] = await Promise.all([
-    prisma.normItem.findMany({ orderBy: [{ source: "desc" }, { code: "asc" }], select: { code: true, name: true, unit: true } }),
+    prisma.normItem.findMany({ where: { source: { not: "SRN" } }, orderBy: [{ source: "desc" }, { code: "asc" }], select: { code: true, name: true, unit: true } }),
     prisma.resourcePrice.findMany({ where: { project: true }, orderBy: { name: "asc" }, select: { code: true, name: true, unit: true } }),
   ]);
   return [...norms, ...resources.map((r) => ({ ...r, unit: baseUnitPrice(r.unit, 0).unit }))];

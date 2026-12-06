@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { generateEstimate } from "@/lib/ai/pipeline";
 import { activeEngine } from "@/lib/ai/provider";
 import { checkLimit } from "@/lib/plans";
+import { notifyEstimate, notifyEstimateFailed } from "@/lib/notify";
 
 export const runtime = "nodejs";
 export const maxDuration = 600;
@@ -23,8 +24,10 @@ export async function POST(_: Request, { params }: { params: { id: string } }) {
   }
   try {
     const est = await generateEstimate(project.id);
+    notifyEstimate(est.id);
     return NextResponse.json({ estimateId: est.id });
   } catch (e) {
+    notifyEstimateFailed(project.id, e instanceof Error ? e.message : String(e));
     return NextResponse.json({ error: e instanceof Error ? e.message : "Xato" }, { status: 500 });
   }
 }

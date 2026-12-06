@@ -12,7 +12,8 @@ const KIND_LABEL: Record<string, string> = { MATERIAL: "material", CABLE: "kabel
 /** Me'yoriy katalog matni — bazadan (ERSN + DEMO me'yorlar + loyiha resurslari narxlari). */
 async function catalogText() {
   const [norms, resources] = await Promise.all([
-    prisma.normItem.findMany({ orderBy: [{ source: "desc" }, { code: "asc" }], select: { code: true, section: true, name: true, unit: true, source: true, companions: true } }),
+    // SRN (11 mingdan ortiq) katalogga sig'maydi — ular pipeline'da alohida qidiruv bilan bog'lanadi (norm-match.ts)
+    prisma.normItem.findMany({ where: { source: { not: "SRN" } }, orderBy: [{ source: "desc" }, { code: "asc" }], select: { code: true, section: true, name: true, unit: true, source: true, companions: true } }),
     prisma.resourcePrice.findMany({
       where: { project: true },
       orderBy: [{ kind: "asc" }, { name: "asc" }],
@@ -53,7 +54,7 @@ Qoidalar:
   qiymat, faqat spetsifikatsiya bo'lmasa ishlating. Qo'shmasangiz tizim analog nisbat bo'yicha o'zi qo'shadi (aniqligi past).
 - Chizmalardagi SPETSIFIKATSIYA va VEDOMOST jadvallari (armatura, metall, eshik-deraza, uskuna, pol/pardoz eksplikatsiyasi)
   eng aniq manba — hajmni avvalo shulardan oling, keyin o'lchamlardan hisoblang.
-- Katalogda mos pozitsiya bo'lmasa, normCode = null qiling va estimatedUnitPrice ga 1 birlik uchun O'zbekiston bozoridagi taxminiy narxni (so'mda, QQSsiz) yozing; confidence ni 0.5 dan past qiling.
+- Katalogda mos pozitsiya bo'lmasa, normCode = null qiling (tizim uni 11 mingdan ortiq SRN smeta-resurs normalaridan o'zi qidiradi — shuning uchun "name" va "unit" ni aniq, material va usul bilan yozing) va estimatedUnitPrice ga 1 birlik uchun O'zbekiston bozoridagi taxminiy narxni (so'mda, QQSsiz) yozing; confidence ni 0.5 dan past qiling.
   Narxni oshirib yubormang: o'rnatish ishi narxiga uskunaning o'zini qo'shmang, bir ishni ikki qatorda takrorlamang. Narxni umuman bilmasangiz estimatedUnitPrice = null.
 - Hajmni chizmadan yoki hujjatdan aniq olgan bo'lsangiz confidence 0.8-0.95; o'lchamlardan hisoblagan bo'lsangiz 0.6-0.8; tavsifdan taxmin qilgan bo'lsangiz 0.3-0.6.
 - HAJMLAR HISOBI (ekspertiza hajm asosini talab qiladi):

@@ -37,7 +37,8 @@ export default async function BazaPage({ searchParams }: { searchParams: { q?: s
       })
     : [];
   const ersn = normStats.filter((s) => s.source === "ERSN").reduce((a, s) => a + s._count, 0);
-  const demo = normStats.filter((s) => s.source !== "ERSN").reduce((a, s) => a + s._count, 0);
+  const srn = normStats.filter((s) => s.source === "SRN").reduce((a, s) => a + s._count, 0);
+  const demo = normStats.filter((s) => s.source !== "ERSN" && s.source !== "SRN").reduce((a, s) => a + s._count, 0);
   const resTotal = resStats.reduce((a, s) => a + s._count, 0);
   const now = new Date();
   const defaultDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -51,8 +52,9 @@ export default async function BazaPage({ searchParams }: { searchParams: { q?: s
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="ERSN me'yorlari" value={ersn} hint={normStats.filter((s) => s.source === "ERSN").map((s) => `${labelOf(REGIONS, s.priceRegion)} ${s.priceDate}: ${s._count}`).join(" · ")} />
+        <Stat label="SRN resurs normalari" value={srn} hint="tmsiti.uz, 27 to'plam — AI kerakli me'yorni qidiruv orqali tanlaydi" />
         <Stat label="Resurs narxlari" value={resTotal} hint={Object.entries(resStats.reduce<Record<string, number>>((a, s) => ((a[s.kind] = (a[s.kind] ?? 0) + s._count), a), {})).map(([k, v]) => `${KIND[k] ?? k}: ${v}`).join(" · ")} />
         <Stat label="Yiriklashtirilgan (DEMO) me'yorlar" value={demo} hint="ERSN da mos pozitsiya bo'lmasa ishlatiladi" />
       </div>
