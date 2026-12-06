@@ -36,8 +36,8 @@ export function NewProjectForm({ defaultMode }: { defaultMode: "BROKER" | "PRO" 
     >
       <div className="grid gap-3 md:grid-cols-2">
         {([
-          ["BROKER", Gavel, "Tender uchun tez smeta", "5–15 daqiqa, yiriklashtirilgan, ±10–15%", "border-accent-500 bg-amber-50"],
-          ["PRO", HardHat, "To'liq smeta (Pro)", "Batafsil, har bir hajm asoslangan", "border-brand-500 bg-brand-50"],
+          ["BROKER", Gavel, "Tender uchun tez smeta", "~3–7 daqiqa, yiriklashtirilgan, ±10–15%", "border-accent-500 bg-amber-50"],
+          ["PRO", HardHat, "To'liq smeta (Pro)", "~5–10 daqiqa, batafsil, har bir hajm asoslangan", "border-brand-500 bg-brand-50"],
         ] as const).map(([m, Icon, t, d, active]) => (
           <label key={m} className={`flex cursor-pointer gap-3 rounded-xl border-2 p-4 ${mode === m ? active : "border-slate-200 bg-white"}`}>
             <input type="radio" name="mode" value={m} checked={mode === m} onChange={() => setMode(m)} className="sr-only" />

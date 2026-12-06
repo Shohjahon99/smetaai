@@ -132,6 +132,8 @@ export default async function ProjectPage({
           autostart={searchParams.autostart === "1"}
           hasEstimate={project.estimates.length > 0}
           processing={project.status === "PROCESSING"}
+          mode={project.mode}
+          docCount={project.documents.length}
         />
       ) : (
         <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Siz bu smetani platforma smetachisi sifatida ko&apos;ryapsiz (faqat o&apos;qish). Qaror — o&apos;ng paneldagi &quot;Tasdiq va javobgarlik&quot; bo&apos;limida.</p>

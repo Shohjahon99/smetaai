@@ -1,6 +1,24 @@
 import Link from "next/link";
-import { Calculator, FileSpreadsheet, Gavel, HardHat, ListChecks, ScanLine, Sparkles, Timer } from "lucide-react";
+import { BadgeCheck, Calculator, Check, FileSpreadsheet, Gavel, Gift, HardHat, ListChecks, ScanLine, Sparkles, Timer, X } from "lucide-react";
 import { getSession } from "@/lib/auth";
+import { PLANS, type PlanCode } from "@/lib/plans";
+import { fmtSum } from "@/lib/format";
+
+const PLAN_META: Record<PlanCode, { icon: typeof Gift; color: string; tagline: string; time: string; highlight?: boolean }> = {
+  TRIAL: { icon: Gift, color: "text-slate-600", tagline: "Imkoniyatlarni sinab ko'rish uchun", time: "Smeta 3–10 daqiqada" },
+  BROKER: { icon: Gavel, color: "text-accent-600", tagline: "Tenderga narx taklifi uchun tez va arzon", time: "Yiriklashtirilgan smeta ~3–7 daqiqada" },
+  PRO: { icon: HardHat, color: "text-brand-600", tagline: "Qurilish va ekspertiza uchun to'liq hujjat", time: "Batafsil smeta ~5–10 daqiqada", highlight: true },
+  PROMAX: { icon: BadgeCheck, color: "text-green-700", tagline: "Pro + smetani Smeta AI smetachisi tekshiradi", time: "AI smeta ~5–10 daqiqada, so'ng smetachi tekshiruvi" },
+};
+
+function Feat({ ok, children }: { ok: boolean; children: React.ReactNode }) {
+  return (
+    <li className={`flex items-center gap-2 ${ok ? "" : "text-slate-400"}`}>
+      {ok ? <Check className="h-4 w-4 shrink-0 text-green-600" /> : <X className="h-4 w-4 shrink-0" />}
+      {children}
+    </li>
+  );
+}
 
 export default async function Home() {
   const user = await getSession();
@@ -56,36 +74,43 @@ export default async function Home() {
 
       <section id="tariflar" className="bg-white py-16">
         <div className="mx-auto max-w-6xl px-6">
-          <h2 className="text-center text-3xl font-bold text-brand-900">Ikki xil ehtiyoj — ikki xil tarif</h2>
-          <div className="mt-10 grid gap-6 md:grid-cols-2">
-            <div className="card border-2 border-accent-500">
-              <div className="flex items-center gap-2 text-accent-600"><Gavel className="h-6 w-6" /><span className="font-bold">BROKER</span></div>
-              <h3 className="mt-2 text-2xl font-bold">Tender Smeta</h3>
-              <p className="mt-1 text-slate-600">Tenderga narx taklifi uchun tez va arzon</p>
-              <p className="mt-4 text-3xl font-extrabold">~400 000 <span className="text-base font-medium text-slate-500">so'm / oy</span></p>
-              <ul className="mt-5 space-y-2 text-sm">
-                <li className="flex gap-2"><Timer className="h-4 w-4 text-accent-500" /> 5–15 daqiqada yiriklashtirilgan smeta</li>
-                <li>✓ Tender narx strategiyasi: tavsiya narx va zarar chegarasi</li>
-                <li>✓ O'xshash obyektlar bilan 1 m² narxini solishtirish</li>
-                <li>✓ Tender arxivi va natijalar</li>
-                <li>✓ Excel eksport</li>
-              </ul>
-            </div>
-            <div className="card border-2 border-brand-500">
-              <div className="flex items-center gap-2 text-brand-600"><HardHat className="h-6 w-6" /><span className="font-bold">PRO</span></div>
-              <h3 className="mt-2 text-2xl font-bold">Pro Smeta</h3>
-              <p className="mt-1 text-slate-600">Qurilish va ekspertiza uchun to'liq hujjat</p>
-              <p className="mt-4 text-3xl font-extrabold">~1 200 000 <span className="text-base font-medium text-slate-500">so'm / oy</span></p>
-              <ul className="mt-5 space-y-2 text-sm">
-                <li>✓ Batafsil me'yoriy smeta (resurs usuli)</li>
-                <li>✓ Har bir hajmning asosi va manbasi</li>
-                <li>✓ Qo'lda tahrir, versiyalar</li>
-                <li>✓ Broker tarifining barcha imkoniyatlari</li>
-                <li className="text-slate-400">◦ Tez orada: lokal/obyekt/yig'ma smeta shakllari, jamoa ishi</li>
-              </ul>
-            </div>
+          <h2 className="text-center text-3xl font-bold text-brand-900">Tariflar</h2>
+          <p className="mx-auto mt-2 max-w-2xl text-center text-slate-600">
+            Bepul sinab ko&apos;ring, keyin ishingizga mos tarifni tanlang: tender uchun tez smeta, to&apos;liq smeta yoki smetachi tasdiqlagan smeta.
+          </p>
+          <div className="mt-10 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+            {Object.values(PLANS).map((p) => {
+              const m = PLAN_META[p.code];
+              return (
+                <div key={p.code} className={`card flex flex-col ${m.highlight ? "border-2 border-brand-500" : ""}`}>
+                  <div className={`flex items-center gap-2 ${m.color}`}>
+                    <m.icon className="h-6 w-6" />
+                    <span className="font-bold uppercase">{p.code === "PROMAX" ? "Pro Max" : p.code === "TRIAL" ? "Sinov" : p.code}</span>
+                    {m.highlight && <span className="ml-auto rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">Ommabop</span>}
+                  </div>
+                  <h3 className="mt-2 text-xl font-bold">{p.name}</h3>
+                  <p className="mt-1 text-sm text-slate-600">{m.tagline}</p>
+                  <p className="mt-4 text-2xl font-extrabold">
+                    {p.priceMonth ? fmtSum(p.priceMonth) : "Bepul"}
+                    {p.priceMonth > 0 && <span className="text-sm font-medium text-slate-500"> so&apos;m / oy</span>}
+                  </p>
+                  <ul className="mt-5 flex-1 space-y-2 text-sm">
+                    <li className="flex gap-2"><Timer className="h-4 w-4 shrink-0 text-accent-500" /> {m.time}</li>
+                    <Feat ok>{p.aiEstimates} ta AI smeta / oy</Feat>
+                    <Feat ok>{p.audits} ta smeta auditi / oy</Feat>
+                    <Feat ok={p.tenderData}>O&apos;tgan tenderlar bilan solishtirish</Feat>
+                    <Feat ok={p.officialForms}>Rasmiy shakllar (Forma 5, resurs, obyekt, yig&apos;ma)</Feat>
+                    <Feat ok={!p.watermark}>Eksport &quot;SINOV&quot; belgisiz</Feat>
+                    <Feat ok={p.reviews > 0}>{p.reviews > 0 ? `Smetachi tekshirib tasdiqlaydi: ${p.reviews} ta / oy` : "Smetachi tasdig'i"}</Feat>
+                  </ul>
+                  <Link href={user ? "/tarif" : "/register"} className={`mt-6 ${m.highlight ? "btn-primary" : "btn-ghost border border-slate-300"} justify-center`}>
+                    {p.priceMonth ? "Tanlash" : "Bepul boshlash"}
+                  </Link>
+                </div>
+              );
+            })}
           </div>
-          <p className="mt-6 text-center text-sm text-slate-500">Narxlar dastlabki. Sinov davrida barcha imkoniyatlar bepul.</p>
+          <p className="mt-6 text-center text-sm text-slate-500">Narxlar dastlabki. To&apos;lov 1, 3, 6 yoki 12 oyga qilinadi.</p>
         </div>
       </section>
 
