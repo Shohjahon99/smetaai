@@ -84,6 +84,17 @@ const pickSys = (extraRule: string) =>
   '("loyiha bo\'yicha", "turli", "boshqa materiallar") — null. Shubha bo\'lsa null. ' + extraRule + ' "i" — # dan keyingi son. ' +
   'Faqat JSON, izohsiz: {"matches":[{"i":0,"code":"MK-01.01.01-005-001"|null}]}';
 
+/** ikkinchi bosqich: aniq mosi yo'q bo'lsa eng yaqin analog ham qabul qilinadi (narxi yaqin bo'lsa) */
+const pickSysRelaxed = () =>
+  "Siz O'zbekiston qurilish smetachisisiz. Har bir resurs (#raqam) uchun FAQAT uning ostidagi nomzodlardan narxi eng " +
+  "yaqin keladigan materialni tanlang. Aynan mosi bo'lmasa — shu turdagi eng yaqin ANALOG ham bo'ladi (masalan " +
+  "\"qurilish mixlari\" → istalgan oddiy po'lat mix; \"bitumli mastika\" → boshqa markali bitumli mastika; \"kvadrat " +
+  "temir 12x12\" → yaqin o'lchamli prokat), agar ularning birlik narxi taxminan bir xil bo'lsa (±50%). Material turi " +
+  "baribir bir xil bo'lsin: boshqa turdagi material, buyum o'rniga xomashyo (yoki aksincha), o'lchami/diametri bir necha " +
+  "barobar farq qiladigan buyum, qimmat maxsus buyum (zanglamaydigan, olovbardosh, import uskuna) o'rniga oddiysi — null. " +
+  'Resurs nomi umumiy ("loyiha bo\'yicha", "turli") — null. "i" — # dan keyingi son. ' +
+  'Faqat JSON, izohsiz: {"matches":[{"i":0,"code":"MK-01.01.01-005-001"|null}]}';
+
 const CONC = 5;
 /** vazifalarni bir vaqtda ko'pi bilan n tadan bajarish */
 async function pool<T>(jobs: T[], n: number, fn: (job: T) => Promise<void>) {
@@ -115,7 +126,7 @@ async function inChunks<T>(part: T[], fn: (part: T[]) => Promise<void>, retry = 
  * Resurslarni katalogga bog'lash: nomlar o'zbekcha atamaga o'giriladi → leksik nomzodlar → AI eng mosini tanlaydi.
  * Qaytaradi: key → { code, name, price (so'ralgan birlikda) }.
  */
-export async function matchMk(queries: MkQuery[], batch = 20, extraRule = "") {
+export async function matchMk(queries: MkQuery[], batch = 20, extraRule = "", relaxed = false) {
   const out = new Map<string, { code: string; name: string; price: number }>();
   // 1) katalog tiliga o'girish — ruscha/buzilgan nomlar ham topilsin
   const uz = new Map<number, string>();
@@ -139,7 +150,7 @@ export async function matchMk(queries: MkQuery[], batch = 20, extraRule = "") {
     if (cands.length) items.push({ q, uz: t, cands });
   }
   // 3) AI tanlovi
-  const sys = pickSys(extraRule);
+  const sys = relaxed ? pickSysRelaxed() : pickSys(extraRule);
   const jobs: (typeof items)[] = [];
   for (let i = 0; i < items.length; i += batch) jobs.push(items.slice(i, i + batch));
   await pool(jobs, CONC, (job) =>

@@ -16,6 +16,8 @@ import { nameKey } from "../ersn";
 import { normUnit } from "../units";
 import { matchSrn, fillSrnPrices } from "../norm-match";
 import { matchMk } from "../mkinfo";
+import { reviewDraft } from "./review";
+import type { ChatPart } from "./input";
 
 /** yiriklashtirilgan (DEMO) pozitsiyalarni ham SRN resurs me'yoriga almashtirish (SRN_REPLACE_DEMO=0 — o'chirish) */
 const SRN_REPLACE_DEMO = process.env.SRN_REPLACE_DEMO !== "0";
@@ -175,8 +177,10 @@ export async function generateEstimate(projectId: string) {
     let engine = engineFor(input.mode === "PRO" || visual ? "SMETA_DOCS" : "SMETA_QUICK");
     const inputWarnings: DraftAssumption[] = [];
     let draft: Draft;
+    let chatParts: ChatPart[] | null = null;
     const viaDeepseek = async () => {
       const { parts, warnings } = await documentsToChatParts(project.documents);
+      chatParts = parts;
       warnings.forEach((text) => inputWarnings.push({ text, severity: "RISK" }));
       return runDeepseek(input, parts);
     };
@@ -202,9 +206,12 @@ export async function generateEstimate(projectId: string) {
       draft = runDemo(input, textForDemo);
     }
 
+    // Ikkinchi AI: hajmlarni hujjat bilan solishtirish va tushib qolgan spetsifikatsiya pozitsiyalarini qo'shish
+    const reviewNotes = engine === "DEMO" ? [] : await reviewDraft(input, chatParts ?? (await documentsToChatParts(project.documents)).parts, draft);
+
     let book = await loadPriceBook(project.region);
     const sectionCodes = new Set(SECTIONS.map((s) => s.code));
-    const extraAssumptions: DraftAssumption[] = [...inputWarnings];
+    const extraAssumptions: DraftAssumption[] = [...inputWarnings, ...reviewNotes];
 
     // SRN smeta-resurs normalariga bog'lash: AI katalogda topa olmagan (yoki yiriklashtirilgan DEMO) ishlar
     try {

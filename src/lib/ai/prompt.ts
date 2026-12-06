@@ -6,6 +6,18 @@ import { prisma } from "../db";
 import { SECTIONS, OBJECT_TYPES, WORK_TYPES, labelOf } from "../catalog";
 import { CONDITIONS, condSetFor } from "../conditions";
 import type { ProjectInput } from "./types";
+import { OFTEN_MISSED } from "./review";
+
+/** Qamrov va hajm mantiqi qoidalari (REVIEW=0 — tekshiruvchi bilan birga o'chadi, eski xatti-harakat) */
+const QUALITY_RULES =
+  process.env.REVIEW === "0"
+    ? ""
+    : `- QAMROV: hujjatdagi har bir spetsifikatsiya/vedomost jadvalini satrma-satr ko'rib chiqing — undagi har bir pozitsiya smetada
+  qator bo'lishi kerak (uskuna va materiallar R-qator, ularning montaji ERSN ishi).
+${OFTEN_MISSED}
+- HAJM MANTIQI: hajmni obyekt kattaligi bilan solishtiring (masalan 3 kVt quyosh stansiyasi ramkasi ~0,1-0,2 t po'lat, 1 t emas;
+  birlikni adashtirmang: kg/t, m/km, m²/100 m²).
+`;
 
 const KIND_LABEL: Record<string, string> = { MATERIAL: "material", CABLE: "kabel", EQUIPMENT: "uskuna" };
 
@@ -85,7 +97,7 @@ Qoidalar:
   Bu qoida faqat so'ralgan bo'limdan TASHQARIDAGI ishlar uchun: masalan "Umumqurilish" so'ralsa devor va tom shu bo'limniki.
   Vazifa butun obyekt uchun bo'lsa yoki bo'lim ko'rsatilmagan bo'lsa — otherSection = "".
 - "assumptions" ro'yxatiga qilgan barcha muhim farazlaringizni yozing: nima aniq emas, nimani taxmin qildingiz, foydalanuvchi nimani tekshirishi kerak. Severity: INFO — ma'lumot uchun, CHECK — tekshirish kerak, RISK — narxga katta ta'sir qilishi mumkin.
-- O'zbekiston seysmik hudud ekanini hisobga oling.
+${QUALITY_RULES}- O'zbekiston seysmik hudud ekanini hisobga oling.
 - "name", "note", "assumptions" matnlari o'zbek tilida (lotin yozuvida); katalogdagi rus tilidagi nomlarni tarjima qilish shart emas.
 
 Bo'lim kodlari (section): ${SECTIONS.map((s) => s.code).join(", ")}
