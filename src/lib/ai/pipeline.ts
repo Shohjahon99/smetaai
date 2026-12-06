@@ -15,11 +15,14 @@ import { defaultCpSettings, resolveCp, type CpSettings } from "../overheads";
 import { nameKey } from "../ersn";
 import { normUnit } from "../units";
 import { matchSrn, fillSrnPrices } from "../norm-match";
+import { matchMk } from "../mkinfo";
 
 /** yiriklashtirilgan (DEMO) pozitsiyalarni ham SRN resurs me'yoriga almashtirish (SRN_REPLACE_DEMO=0 — o'chirish) */
 const SRN_REPLACE_DEMO = process.env.SRN_REPLACE_DEMO !== "0";
 /** SRN_MATCH=0 — SRN ga bog'lashni butunlay o'chirish (benchmark A/B uchun) */
 const SRN_MATCH = process.env.SRN_MATCH !== "0";
+/** MK_MATCH=0 — mkinfo.uz katalog narxlarini o'chirish (benchmark A/B uchun) */
+const MK_MATCH = process.env.MK_MATCH !== "0";
 
 const fmtSum = (v: number) => Math.round(v).toLocaleString("ru-RU");
 const lineCost = (i: { quantity: number; laborUnit: number; machineUnit: number; materialUnit: number }) =>
@@ -208,7 +211,7 @@ export async function generateEstimate(projectId: string) {
       const want = draft.items
         .map((it, idx) => ({ it, idx }))
         .filter(({ it }) => {
-          if (it.fromDocs === false || !(it.quantity > 0) || it.kind === "EQUIPMENT" || it.kind === "CABLE") return false;
+          if (it.fromDocs === false || it.otherSection || !(it.quantity > 0) || it.kind === "EQUIPMENT" || it.kind === "CABLE") return false;
           if (it.normCode?.trim().startsWith("R")) return false;
           const p = book.price(it.normCode);
           return !p || (SRN_REPLACE_DEMO && p.base.startsWith("DEMO"));
@@ -239,10 +242,45 @@ export async function generateEstimate(projectId: string) {
     } catch (e) {
       extraAssumptions.push({ severity: "CHECK", text: `SRN me'yorlariga bog'lash bajarilmadi: ${(e as Error).message.slice(0, 200)}` });
     }
+
+    // Me'yor topilmagan material/uskuna qatorlari: AI taxmini o'rniga milliy klassifikator narxi (mkinfo.uz)
+    try {
+      const want = draft.items
+        .map((it, idx) => ({ it, idx }))
+        .filter(({ it }) => it.fromDocs !== false && !it.otherSection && it.quantity > 0 && !book.price(it.normCode));
+      if (want.length && MK_MATCH) {
+        const got = await matchMk(
+          want.map(({ it, idx }) => ({ key: String(idx), name: `${it.name} ${it.note.slice(0, 80)}`, unit: it.unit })),
+          40,
+          "Ish (o'rnatish, montaj, yotqizish, terish, bo'yash va h.k.) bo'lsa — null: faqat materialning/buyumning O'ZI sotib olinadigan qatorlarni bog'lang.",
+        );
+        for (const [k, x] of got) {
+          const it = draft.items[+k];
+          it.note = `${it.note} [katalog narxi: ${x.code}, mkinfo.uz${it.estimatedUnitPrice ? `; AI taklifi ${Math.round(it.estimatedUnitPrice).toLocaleString("ru-RU")} so'm edi` : ""}]`;
+          it.normCode = x.code;
+        }
+        if (got.size)
+          extraAssumptions.push({ severity: "INFO", text: `${got.size} ta material/uskuna qatoriga narx Qurilish resurslari milliy klassifikatori katalogidan (mkinfo.uz, QQSsiz o'rtacha narx) olindi.` });
+      }
+    } catch (e) {
+      extraAssumptions.push({ severity: "CHECK", text: `Katalog narxlarini qidirish bajarilmadi: ${(e as Error).message.slice(0, 200)}` });
+    }
     const bases = new Set<string>();
 
     const volumes = prepareVolumes(draft);
     // Chizmada ko'rsatilmagan, AI "odatda kerak" deb taklif qilgan ishlar — jamiga kirmaydi, tavsiya sifatida
+    // Chizmada bor, lekin boshqa bo'lim smetasiga tegishli — ikki marta hisoblanmasin
+    const elsewhere = draft.items.filter((i) => i.otherSection && i.fromDocs !== false && i.quantity > 0);
+    if (elsewhere.length) {
+      const by = new Map<string, typeof elsewhere>();
+      for (const i of elsewhere) by.set(i.otherSection!, [...(by.get(i.otherSection!) ?? []), i]);
+      extraAssumptions.push({
+        severity: "CHECK",
+        text: `Chizmada ko'rsatilgan, lekin boshqa bo'lim smetasiga tegishli deb smeta jamiga KIRITILMAGAN ishlar: ${[...by]
+          .map(([sec, list]) => `${sec}: ${list.slice(0, 8).map((i) => `${i.name.slice(0, 50)} — ${+i.quantity.toFixed(2)} ${i.unit}`).join("; ")}${list.length > 8 ? " ..." : ""}`)
+          .join(" | ")}. Agar bu bo'lim shu smetada hisoblanishi kerak bo'lsa, qatorlarni qo'lda qo'shing.`.slice(0, 2000),
+      });
+    }
     const suggested = draft.items.filter((i) => i.fromDocs === false && i.quantity > 0);
     if (suggested.length) {
       const est = (i: (typeof suggested)[number]) => {
@@ -258,7 +296,7 @@ export async function generateEstimate(projectId: string) {
       });
     }
     const priced: PricedItem[] = draft.items
-      .filter((i) => i.fromDocs !== false)
+      .filter((i) => i.fromDocs !== false && !i.otherSection)
       .map((i) => ({ ...i, ...volumes.resolve(i.formula, i.quantity) }))
       .filter((i) => Number.isFinite(i.quantity) && i.quantity > 0)
       .map((i, idx) => {
@@ -282,7 +320,7 @@ export async function generateEstimate(projectId: string) {
             name: priced.name.slice(0, 300),
             unit: priced.unit,
             normCode: priced.code,
-            kind: priced.kind,
+            kind: priced.code.startsWith("MK-") && (i.kind === "EQUIPMENT" || i.kind === "CABLE") ? i.kind : priced.kind,
             laborUnit: priced.laborUnit,
             machineUnit: priced.machineUnit,
             materialUnit: priced.materialUnit,

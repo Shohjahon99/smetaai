@@ -11,6 +11,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma db push --force-reset && tsx prisma/seed.ts",
     "import:ersn": "tsx scripts/import-ersn.ts",
+    "import:mkinfo": "tsx --env-file=.env --conditions=react-server scripts/import-mkinfo.ts",
     "check:calc": "tsx scripts/check-calc.ts",
     "benchmark": "tsx --env-file=.env --conditions=react-server scripts/benchmark.ts",
     "postinstall": "prisma generate"

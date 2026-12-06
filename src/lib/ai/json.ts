@@ -12,6 +12,8 @@ export async function aiJson<T>(
   user: string,
   schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   maxTokens = 32000,
+  /** fast: DeepSeek fikrlash rejimisiz (oddiy tarjima/tanlov — 3-5 baravar tez va arzon; fikrlash tokenlari limitga kirmaydi) */
+  opts: { fast?: boolean } = {},
 ): Promise<{ data: T; engine: Engine } | null> {
   const engine = engineFor("AUDIT");
   if (engine === "DEMO") return null;
@@ -23,10 +25,10 @@ export async function aiJson<T>(
       // Claude ishlamasa (kredit, limit, tarmoq) — DeepSeek kaliti bo'lsa u bilan
       if (!process.env.DEEPSEEK_API_KEY) throw e;
       console.error("[aiJson] Claude xatosi, DeepSeek'ga o'tildi:", e);
-      raw = await deepseekText(system, user, maxTokens);
+      raw = await deepseekText(system, user, maxTokens, opts.fast);
       return parse(raw, schema, "DEEPSEEK");
     }
-  } else raw = await deepseekText(system, user, maxTokens);
+  } else raw = await deepseekText(system, user, maxTokens, opts.fast);
   return parse(raw, schema, engine);
 }
 
@@ -58,13 +60,14 @@ async function claudeText(system: string, user: string, maxTokens: number) {
   return msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
 }
 
-async function deepseekText(system: string, user: string, maxTokens: number) {
+async function deepseekText(system: string, user: string, maxTokens: number, fast = false) {
   const res = await fetch("https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.DEEPSEEK_API_KEY}` },
     body: JSON.stringify({
       model: process.env.DEEPSEEK_MODEL || "deepseek-flash",
       max_tokens: maxTokens,
+      ...(fast ? { thinking: { type: "disabled" } } : {}),
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: `${system}\n\nJavobni faqat bitta JSON obyekt ko'rinishida qaytaring.` },

@@ -74,6 +74,16 @@ Qoidalar:
   o'ylagan ishlaringiz (tayyorlov qatlami, havozalar, ishga tushirish-sozlash, chiqindi tashish, qo'shimcha uskunalar ...) → false.
   fromDocs = false qatorlar smeta jamiga KIRMAYDI — foydalanuvchiga "tavsiya etiladigan ishlar" sifatida ko'rsatiladi.
   Ekspertiza chizmada yo'q ishni qabul qilmaydi, shuning uchun shubha bo'lsa false qiling.
+- "otherSection" — BO'LIM CHEGARASI. Vazifa faqat bitta bo'lim (lokal smeta) uchun bo'lsa, faqat shu bo'limning ishlarini hisoblang.
+  Chizmalar albomida ko'pincha qo'shni bo'limlarga tegishli narsalar ham ko'rsatiladi — ularni ikki marta hisoblamaslik uchun
+  qatorni chiqaring, lekin "otherSection" ga o'sha bo'lim nomini yozing (jamiga kirmaydi, foydalanuvchiga ro'yxat bo'lib boradi):
+  * bosh reja / vaziyat rejasi varag'idagi tashqi ishlar (yo'lak, tashqi taktil plitalar, avtoturargoh, yo'l belgilari, to'siqlar,
+    ko'kalamzorlashtirish) → "Obodonlashtirish";
+  * kabel, elektr, past tokli tizimlar (ovoz kuchaytirish, signalizatsiya, chaqiruv tugmasi, tablo) → "Elektr / past tokli tizimlar";
+  * ko'targich, lift, texnologik uskunalar → "Uskunalar";
+  * bino konstruksiyasi (poydevor, devor, tom, monolit pandus/ayvon) → "Umumqurilish ishlari".
+  Bu qoida faqat so'ralgan bo'limdan TASHQARIDAGI ishlar uchun: masalan "Umumqurilish" so'ralsa devor va tom shu bo'limniki.
+  Vazifa butun obyekt uchun bo'lsa yoki bo'lim ko'rsatilmagan bo'lsa — otherSection = "".
 - "assumptions" ro'yxatiga qilgan barcha muhim farazlaringizni yozing: nima aniq emas, nimani taxmin qildingiz, foydalanuvchi nimani tekshirishi kerak. Severity: INFO — ma'lumot uchun, CHECK — tekshirish kerak, RISK — narxga katta ta'sir qilishi mumkin.
 - O'zbekiston seysmik hudud ekanini hisobga oling.
 - "name", "note", "assumptions" matnlari o'zbek tilida (lotin yozuvida); katalogdagi rus tilidagi nomlarni tarjima qilish shart emas.
@@ -120,10 +130,10 @@ export const JSON_EXAMPLE = `{
     {"name": "S_devor_t", "value": "P_tashqi*H_qavat*n_qavat - S_teshik", "unit": "m²", "description": "Tashqi devor sof maydoni", "source": "hisob"}
   ],
   "items": [
-    {"section": "WALLS", "name": "Pishiq g'ishtdan tashqi devor terish", "unit": "m³", "quantity": 100.07, "formula": "S_devor_t*0.38", "normCode": "W-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "devor qalinligi 380 mm", "fromDocs": true},
-    {"section": "FACADE", "name": "Fasadni suvash", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "F-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "", "fromDocs": true},
-    {"section": "OTHER", "name": "Bayroq ustuni o'rnatish", "unit": "dona", "quantity": 1, "formula": "1", "normCode": null, "kind": "WORK", "estimatedUnitPrice": 4500000, "confidence": 0.4, "source": "tavsif", "note": "katalogda yo'q", "fromDocs": true},
-    {"section": "OTHER", "name": "Havozalar o'rnatish va yechish", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "A-04", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.5, "source": "taxmin", "note": "chizmada ko'rsatilmagan", "fromDocs": false}
+    {"section": "WALLS", "name": "Pishiq g'ishtdan tashqi devor terish", "unit": "m³", "quantity": 100.07, "formula": "S_devor_t*0.38", "normCode": "W-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "devor qalinligi 380 mm", "fromDocs": true, "otherSection": ""},
+    {"section": "FACADE", "name": "Fasadni suvash", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "F-01", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.7, "source": "A-01, A-03", "note": "", "fromDocs": true, "otherSection": ""},
+    {"section": "OTHER", "name": "Bayroq ustuni o'rnatish", "unit": "dona", "quantity": 1, "formula": "1", "normCode": null, "kind": "WORK", "estimatedUnitPrice": 4500000, "confidence": 0.4, "source": "tavsif", "note": "katalogda yo'q", "fromDocs": true, "otherSection": ""},
+    {"section": "OTHER", "name": "Havozalar o'rnatish va yechish", "unit": "m²", "quantity": 263.4, "formula": "S_devor_t", "normCode": "A-04", "kind": "WORK", "estimatedUnitPrice": null, "confidence": 0.5, "source": "taxmin", "note": "chizmada ko'rsatilmagan", "fromDocs": false, "otherSection": ""}
   ],
   "assumptions": [
     {"text": "Poydevor chuqurligi 1.5 m deb olindi", "severity": "CHECK"}

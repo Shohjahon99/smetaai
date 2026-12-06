@@ -42,6 +42,9 @@ const DraftSchema = z.object({
       fromDocs: z
         .boolean()
         .describe("true — ish chizma/hujjat/tavsifda ko'rsatilgan; false — ko'rsatilmagan, lekin odatda kerak deb taklif qilinyapti (smeta jamiga kirmaydi)"),
+      otherSection: z
+        .string()
+        .describe("Chizmada bor, lekin loyihaning BOSHQA bo'limi smetasida hisoblanadi (masalan \"Obodonlashtirish\", \"Elektr ta'minoti\", \"Uskunalar\") — bo'lim nomi; shu bo'limga tegishli bo'lsa \"\""),
     }),
   ),
   assumptions: z.array(

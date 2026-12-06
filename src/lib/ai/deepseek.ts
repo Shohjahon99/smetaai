@@ -38,6 +38,7 @@ const DraftSchema = z.object({
       note: z.string().default(""),
       formula: z.string().nullable().optional().transform((v) => v?.trim() || ""),
       fromDocs: z.boolean().nullable().optional().catch(null).transform((v) => v ?? true),
+      otherSection: z.string().nullable().optional().catch(null).transform((v) => v?.trim() ?? ""),
     }),
   ),
   assumptions: z

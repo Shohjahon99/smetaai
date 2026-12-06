@@ -70,7 +70,7 @@ export async function loadPriceBook(projectRegion: string) {
         laborUnit: r.kind === "LABOR" ? bu.price : 0,
         machineUnit: r.kind === "MACHINE" ? bu.price : 0,
         materialUnit: ["MATERIAL", "CABLE", "EQUIPMENT"].includes(r.kind) ? bu.price : 0,
-        base: `Resurs narxlari ${r.region} ${r.priceDate}`,
+        base: r.source === "mkinfo.uz" ? `Milliy klassifikator katalogi (mkinfo.uz) ${r.priceDate}` : `Resurs narxlari ${r.region} ${r.priceDate}`,
       };
     }
     return null;

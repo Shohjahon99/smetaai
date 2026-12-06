@@ -19,6 +19,11 @@ export interface DraftItem {
    * false — AI "odatda kerak bo'ladi" deb taklif qilgan ish: smeta jamiga kirmaydi, tavsiya sifatida ko'rsatiladi.
    */
   fromDocs?: boolean;
+  /**
+   * Chizmada bor, lekin loyihaning boshqa bo'limi smetasida hisoblanadi (bosh rejadagi ishlar → obodonlashtirish,
+   * past tokli tizimlar → elektr ...). Bo'sh emas — smeta jamiga kirmaydi, farazda ro'yxat sifatida ko'rsatiladi.
+   */
+  otherSection?: string;
 }
 
 /** Hajmlar hisobi: chizmadan olingan asosiy o'lcham (perimetr, balandlik, qavatlar soni ...). */
