@@ -79,7 +79,12 @@ model Estimate {
   customerPct       Float @default(0)
   contingencyPct    Float @default(0)
   vatPct            Float @default(12)
-  priceBase    String         @default("") // qaysi narx bazasi ishlatildi
+  // Narx qoidasi (price-rules.ts): "" — ShNK 4.01.16-09 amaliyoti; VMQ583 / VMQ583_NEW — VMQ 583 (2027-yildan davlat obyektlari)
+  priceRule         String @default("")
+  prodPct           Float @default(0) // qo'shimcha ishlab chiqarish xarajatlari (VMQ 583: 2,5% / tog'li-cho'l 5%)
+  laborRate         Float @default(0) // ishchining 1 kishi-soati, so'm (0 — narx bazasidagi stavka)
+  laborK            Float @default(1) // ish haqiga ko'paytuvchi = laborRate / bazadagi stavka (loyiha hududida)
+  priceBase   String         @default("") // qaysi narx bazasi ishlatildi
   regionCoef   Float          @default(1)
   // Ish sharoiti koeffitsiyentlari (SRN 4.02.00-25, 3/5-ilova; conditions.ts): asosiy band + qo'shiladiganlar (vergul bilan)
   condMain     String         @default("")

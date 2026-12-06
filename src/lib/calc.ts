@@ -8,6 +8,7 @@
  *   2. To'g'ridan-to'g'ri xarajatlar = ish haqi + mashina + materiallar + kabel + uskuna (transport bilan)
  *   2a. Cp — vaqtinchalik bino (ShNK 4.09.06) va qishki xarajat (ShNK 4.07.01-19): uskunasiz qismdan % (overheads.ts)
  *   3. Pudratchining boshqa xarajatlari (17%) — uskunasiz qism + Cp dan (ShNK 4.01.16-09: Pp=(Cm+Czp+Cem+Cp)×U)
+ *   3a. Qo'shimcha ishlab chiqarish xarajatlari (VMQ 583: 2,5% / 5%) — shu bazadan; standart qoidada 0 (price-rules.ts)
  *   4. Sug'urta (0.32%) — (to'g'ridan-to'g'ri + pudratchi) dan
  *   5. Buyurtmachi xarajatlari (asos bilan, odatda 0%), kutilmagan xarajatlar (ixtiyoriy)
  *   6. QQS 12%
@@ -43,6 +44,8 @@ export interface Rates {
   customerPct: number;
   contingencyPct: number;
   vatPct: number;
+  /** qo'shimcha ishlab chiqarish xarajatlari (VMQ 583) */
+  prodPct?: number;
 }
 
 export const DEFAULT_RATES: Rates = {
@@ -54,6 +57,7 @@ export const DEFAULT_RATES: Rates = {
   customerPct: 0,
   contingencyPct: 0,
   vatPct: 12,
+  prodPct: 0,
 };
 
 export const RATE_FIELDS: { key: keyof Rates; label: string }[] = [
@@ -61,6 +65,7 @@ export const RATE_FIELDS: { key: keyof Rates; label: string }[] = [
   { key: "transportCablePct", label: "Transport: kabel %" },
   { key: "transportEquipPct", label: "Transport: uskuna %" },
   { key: "contractorPct", label: "Pudratchi xarajatlari %" },
+  { key: "prodPct", label: "Qo'shimcha ishlab chiqarish %" },
   { key: "insurancePct", label: "Sug'urta %" },
   { key: "customerPct", label: "Buyurtmachi xarajatlari %" },
   { key: "contingencyPct", label: "Kutilmagan xarajatlar %" },
@@ -78,7 +83,7 @@ export const BREAKEVEN_CONTRACTOR_PCT = 8;
 export function effUnits(i: CalcItem, ctx?: CondCtx | null) {
   const k = itemCoefs(i, ctx);
   return {
-    labor: i.laborUnit * k.kLabor,
+    labor: i.laborUnit * k.kLabor * (ctx?.laborK || 1),
     machine: i.machineUnit * k.kMachine,
     material: i.materialUnit * k.kMaterial,
     k,
@@ -122,16 +127,17 @@ export function computeTotals(items: CalcItem[], r: Rates & CondCtx & CpRates) {
   const cp = tempBuild + winter;
 
   const contractor = pct(construction + cp, r.contractorPct);
-  const insurance = pct(direct + cp + contractor, r.insurancePct);
-  const customer = pct(direct + cp + contractor + insurance, r.customerPct);
-  const contingency = pct(direct + cp + contractor + insurance + customer, r.contingencyPct);
-  const beforeVat = direct + cp + contractor + insurance + customer + contingency;
+  const prod = pct(construction + cp, r.prodPct ?? 0);
+  const insurance = pct(direct + cp + contractor + prod, r.insurancePct);
+  const customer = pct(direct + cp + contractor + prod + insurance, r.customerPct);
+  const contingency = pct(direct + cp + contractor + prod + insurance + customer, r.contingencyPct);
+  const beforeVat = direct + cp + contractor + prod + insurance + customer + contingency;
   const vat = pct(beforeVat, r.vatPct);
   const total = beforeVat + vat;
   return {
     labor, machine, material, cable, equipment,
     transportMat, transportCable, transportEquip, transport,
-    construction, direct, tempBuild, winter, cp, contractor, insurance, customer, contingency, beforeVat, vat, total, bySection,
+    construction, direct, tempBuild, winter, cp, contractor, prod, insurance, customer, contingency, beforeVat, vat, total, bySection,
   };
 }
 

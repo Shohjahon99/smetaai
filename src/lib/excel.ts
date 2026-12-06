@@ -75,6 +75,7 @@ export async function estimateToXlsx(e: Full, regionName: string, watermark = fa
   const firstItemRow = 7;
   let r = 7;
   let n = 1;
+  const lk = e.laborK || 1; // ish haqi stavkasi (VMQ 583) — narx o'zgarishi, koeffitsiyent emas
   for (const s of SECTIONS) {
     const rows = e.items.filter((i) => i.section === s.code).sort((a, b) => a.order - b.order);
     if (!rows.length) continue;
@@ -86,7 +87,7 @@ export async function estimateToXlsx(e: Full, regionName: string, watermark = fa
     const first = r;
     for (const it of rows) {
       const row = ws.getRow(r);
-      row.values = [n++, it.normCode ?? "—", it.name, it.unit, it.quantity, it.laborUnit, it.machineUnit, it.materialUnit];
+      row.values = [n++, it.normCode ?? "—", it.name, it.unit, it.quantity, it.laborUnit * lk, it.machineUnit, it.materialUnit];
       const q = qtyRef.get(it.id);
       if (q) row.getCell(5).value = { formula: q, result: it.quantity };
       row.getCell(11).value = KIND_XLS[it.kind] ?? "ish";
@@ -98,7 +99,7 @@ export async function estimateToXlsx(e: Full, regionName: string, watermark = fa
       row.getCell(15).alignment = { wrapText: true };
       row.getCell(9).value = {
         formula: `F${r}*L${r}+G${r}*M${r}+H${r}*N${r}`,
-        result: it.laborUnit * k.kLabor + it.machineUnit * k.kMachine + it.materialUnit * k.kMaterial,
+        result: it.laborUnit * lk * k.kLabor + it.machineUnit * k.kMachine + it.materialUnit * k.kMaterial,
       };
       row.getCell(10).value = { formula: `E${r}*I${r}`, result: lineTotal(it, e) };
       if (it.confidence < 0.5) row.getCell(3).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF3CD" } };
@@ -133,14 +134,15 @@ export async function estimateToXlsx(e: Full, regionName: string, watermark = fa
     [`Vaqtinchalik bino va inshootlar (${e.cpTempPct}%, uskunasiz; ShNK 4.09.06)`, `(${J(8)}-${J(6)}-${J(7)})*${e.cpTempPct}/100`, t.tempBuild],
     [`Qishki qo'shimcha xarajatlar (${e.cpWinterPct}%, uskunasiz; ShNK 4.07.01-19)`, `(${J(8)}-${J(6)}-${J(7)})*${e.cpWinterPct}/100`, t.winter],
     [`Pudratchining boshqa xarajatlari (${e.contractorPct}%, uskunasiz + Cp)`, `(${J(8)}-${J(6)}-${J(7)}+${J(9)}+${J(10)})*${e.contractorPct}/100`, t.contractor],
-    [`Qurilishni sug'urtalash (${e.insurancePct}%)`, `SUM(${J(8)}:${J(11)})*${e.insurancePct}/100`, t.insurance],
-    [`Buyurtmachi xarajatlari (${e.customerPct}%)`, `SUM(${J(8)}:${J(12)})*${e.customerPct}/100`, t.customer],
-    [`Kutilmagan xarajatlar (${e.contingencyPct}%)`, `SUM(${J(8)}:${J(13)})*${e.contingencyPct}/100`, t.contingency],
-    ["QQSSIZ JAMI", `SUM(${J(8)}:${J(14)})`, t.beforeVat],
-    [`QQS (${e.vatPct}%)`, `${J(15)}*${e.vatPct}/100`, t.vat],
-    ["SMETA BO'YICHA JAMI (QQS bilan)", `${J(15)}+${J(16)}`, t.total],
+    [`Qo'shimcha ishlab chiqarish xarajatlari (${e.prodPct}%, uskunasiz + Cp; VMQ 583)`, `(${J(8)}-${J(6)}-${J(7)}+${J(9)}+${J(10)})*${e.prodPct}/100`, t.prod],
+    [`Qurilishni sug'urtalash (${e.insurancePct}%)`, `SUM(${J(8)}:${J(12)})*${e.insurancePct}/100`, t.insurance],
+    [`Buyurtmachi xarajatlari (${e.customerPct}%)`, `SUM(${J(8)}:${J(13)})*${e.customerPct}/100`, t.customer],
+    [`Kutilmagan xarajatlar (${e.contingencyPct}%)`, `SUM(${J(8)}:${J(14)})*${e.contingencyPct}/100`, t.contingency],
+    ["QQSSIZ JAMI", `SUM(${J(8)}:${J(15)})`, t.beforeVat],
+    [`QQS (${e.vatPct}%)`, `${J(16)}*${e.vatPct}/100`, t.vat],
+    ["SMETA BO'YICHA JAMI (QQS bilan)", `${J(16)}+${J(17)}`, t.total],
   ];
-  const strong = new Set([8, 15, 17]);
+  const strong = new Set([8, 16, 18]);
   lines.forEach(([label, formula, result], i) => {
     const row = ws.getRow(r);
     ws.mergeCells(`A${r}:I${r}`);

@@ -139,6 +139,8 @@ export const splitCodes = (s: string | null | undefined) => (s ?? "").split(",")
 export interface CondCtx {
   condMain?: string | null;
   condExtra?: string | null;
+  /** ish haqi stavkasi ko'paytuvchisi (price-rules.ts, VMQ 583) — koeffitsiyent emas, narx o'zgarishi */
+  laborK?: number | null;
 }
 export interface CondItem {
   section: string;

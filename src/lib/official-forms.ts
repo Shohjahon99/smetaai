@@ -8,6 +8,7 @@ import { addVolumeSheet } from "./volume-sheet";
 import { tempTypeOf, winterRegionOf, winterTypeOf } from "./overheads";
 import { DEMOLITIONS, SPECIALS, REPAIR_NEW_NORM } from "./conditions";
 import { conditionOf, itemCoefs, splitCodes, type ItemCoefs } from "./conditions";
+import { priceRuleOf } from "./price-rules";
 
 const kRu = (k: number) => String(Math.round(k * 1000) / 1000).replace(".", ",");
 /** Ish nomiga koeffitsiyent izohi (Forma 5 da normaga qo'llangan koeffitsiyent ko'rinishi shart) */
@@ -64,13 +65,15 @@ interface WorkRow {
 }
 
 /** Bitta smeta qatorini resurslarga ajratadi. Narxlar qatordagi 1 birlik narxiga moslab masshtablanadi (hudud koef., qo'lda tuzatish). */
-function explode(it: EstimateItem, norm: { resources: string; source: string } | undefined, k: ItemCoefs): WorkRow {
+function explode(it: EstimateItem, norm: { resources: string; source: string } | undefined, k: ItemCoefs, lk = 1): WorkRow {
   const row: WorkRow = { code: it.normCode ?? "", name: it.name + coefNote(k), unit: ru(it.unit), qty: it.quantity, enlarged: true, res: [] };
   // koeffitsiyent resurs MIQDORIGA qo'llanadi (narx o'zgarmaydi) — ekspertiza ko'radigan shakl
   const add = (group: Group, code: string, name: string, unit: string, perUnit0: number, price: number) => {
     const f = group === "LABOR" ? k.kLabor : group === "MACHINE" ? k.kMachine : k.kMaterial;
     if (f === 0) return;
     const perUnit = perUnit0 * f;
+    // ish haqi stavkasi (VMQ 583) — resurs NARXIGA qo'llanadi
+    if (group === "LABOR") price *= lk;
     row.res.push({ code, name, unit, perUnit: r7(perUnit), total: r7(perUnit * it.quantity), price, group });
   };
   const kindGroup: Group = it.kind === "EQUIPMENT" ? "EQUIPMENT" : it.kind === "CABLE" ? "CABLE" : "PROJECT";
@@ -151,7 +154,7 @@ export async function estimateToOfficialXlsx(e: Full, regionName: string): Promi
   // Lokal smetalar = bo'limlar
   const locals = SECTIONS.map((s, idx) => ({ s, idx, items: e.items.filter((i) => i.section === s.code).sort((a, b) => a.order - b.order) }))
     .filter((l) => l.items.length)
-    .map((l, k) => ({ ...l, number: `02-01-${String(k + 1).padStart(2, "0")}`, title: SECTION_RU[l.s.code] ?? l.s.name, works: l.items.map((it) => explode(it, it.normCode ? norms.get(it.normCode) : undefined, itemCoefs(it, e))) }));
+    .map((l, k) => ({ ...l, number: `02-01-${String(k + 1).padStart(2, "0")}`, title: SECTION_RU[l.s.code] ?? l.s.name, works: l.items.map((it) => explode(it, it.normCode ? norms.get(it.normCode) : undefined, itemCoefs(it, e), e.laborK || 1)) }));
   const conds = [conditionOf(e.condMain), ...splitCodes(e.condExtra).map(conditionOf)].filter((c) => !!c);
   const condLine = conds.length
     ? `Коэффициенты условий производства работ (СРН 4.02.00-25, прил. ${conds[0]!.set === "NEW" ? "3" : "5"}): ${conds.map((c) => `п.${c!.ref} — ${kRu(c!.k)}`).join("; ")} к затратам труда и эксплуатации машин.${e.condReason ? ` Обоснование: ${e.condReason}` : ""}`
@@ -189,6 +192,7 @@ export async function estimateToOfficialXlsx(e: Full, regionName: string): Promi
     ["2", "Временные здания и сооружения (ШНК 4.09.06, от СМР без оборудования)", t.tempBuild],
     ["3", "Дополнительные затраты при производстве работ в зимнее время (ШНК 4.07.01-19)", t.winter],
     ["4", "Прочие затраты подрядчика (без оборудования, с учетом п.2–3)", t.contractor],
+    ["4а", "Прочие производственные расходы подрядчика (ПКМ №583, без оборудования, с учетом п.2–3)", t.prod],
     ["5", "Страхование строительных рисков", t.insurance],
     ["6", "Прочие затраты и расходы заказчика", t.customer],
     ["7", "Резерв средств на непредвиденные работы и затраты", t.contingency],
@@ -196,7 +200,7 @@ export async function estimateToOfficialXlsx(e: Full, regionName: string): Promi
     ["8", "Налог на добавленную стоимость (НДС)", t.vat],
     ["", "ВСЕГО ПО СВОДНОМУ СМЕТНОМУ РАСЧЕТУ", t.total, true],
   ];
-  const pctOf: Record<number, number> = { 3: e.transportMatPct, 5: e.transportCablePct, 7: e.transportEquipPct, 9: e.cpTempPct, 10: e.cpWinterPct, 11: e.contractorPct, 12: e.insurancePct, 13: e.customerPct, 14: e.contingencyPct, 16: e.vatPct };
+  const pctOf: Record<number, number> = { 3: e.transportMatPct, 5: e.transportCablePct, 7: e.transportEquipPct, 9: e.cpTempPct, 10: e.cpWinterPct, 11: e.contractorPct, 12: e.prodPct, 13: e.insurancePct, 14: e.customerPct, 15: e.contingencyPct, 17: e.vatPct };
   svRows.forEach(([n, label, v, bold], i) => {
     const r = sv.addRow([n, label, pctOf[i] ?? null, v]);
     r.getCell(4).numFmt = MONEY;
@@ -410,7 +414,12 @@ function explanatoryNote(
   if (e.cpWinterPct > 0)
     p(`Дополнительные затраты в зимнее время — ${pRu(e.cpWinterPct)}% от СМР без оборудования (${e.winterType === "MANUAL" ? "принято по решению составителя" : `ШНК 4.07.01-19, табл. ${wt?.set === "REPAIR" ? "7" : "3"}, ${wr?.zone === 2 ? "II" : "I"} температурная зона, коэффициент региона ${pRu(wr?.coef ?? 1)} (прил. 1)${e.winterDays != null ? `, ${e.winterDays} зимних дней в период строительства` : ""}`}).`);
   else p(wr?.zone === 0 ? `Дополнительные затраты в зимнее время — не начисляются (${o.regionName}: ШНК 4.07.01-19, прил. 1).` : "Дополнительные затраты в зимнее время — не начислялись.");
-  p(`Прочие затраты подрядчика — ${pRu(e.contractorPct)}% от СМР без оборудования с учетом временных зданий и зимних затрат (ШНК 4.01.16-09).`);
+  const rule = priceRuleOf(e.priceRule);
+  if (rule.code) {
+    p(`Прочие расходы подрядной организации — ${pRu(rule.overheadPct)}% и рентабельность — ${pRu(rule.profitPct)}%, итого ${pRu(e.contractorPct)}% от прямых затрат (СМР без оборудования с учетом временных зданий и зимних затрат) — постановление Кабинета Министров №583 от 21.10.2026 г.`);
+    if (e.prodPct) p(`Прочие производственные расходы подрядчика — ${pRu(e.prodPct)}% (ПКМ №583).`);
+    if (e.laborRate) p(`Стоимость 1 чел.-ч рабочих-строителей — ${sumRu(e.laborRate)} сум (5% от минимального размера оплаты труда с учетом социального налога, ПКМ №583).`);
+  } else p(`Прочие затраты подрядчика — ${pRu(e.contractorPct)}% от СМР без оборудования с учетом временных зданий и зимних затрат (ШНК 4.01.16-09).`);
   p(`Страхование строительных рисков — ${pRu(e.insurancePct)}%.${e.customerPct ? ` Затраты заказчика — ${pRu(e.customerPct)}%.` : ""}${e.contingencyPct ? ` Резерв на непредвиденные работы — ${pRu(e.contingencyPct)}%.` : ""} НДС — ${pRu(e.vatPct)}%.`);
 
   h("6. Коэффициенты к нормам");

@@ -271,6 +271,7 @@ const RATE_TITLE: Record<keyof Rates, string> = {
   transportCablePct: "Kabel transporti",
   transportEquipPct: "Uskuna transporti",
   contractorPct: "Pudratchi xarajatlari",
+  prodPct: "Qo'shimcha ishlab chiqarish xarajatlari",
   insurancePct: "Sug'urta",
   customerPct: "Buyurtmachi xarajatlari",
   contingencyPct: "Kutilmagan xarajatlar",

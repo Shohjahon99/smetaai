@@ -10,6 +10,7 @@ import { OBJECT_TYPES, REGIONS, SECTIONS, WORK_TYPES, labelOf } from "@/lib/cata
 import { deleteProjectAction, updateRatesAction } from "@/app/actions/project";
 import { GenerateButton } from "@/components/GenerateButton";
 import { EstimateTable } from "@/components/EstimateTable";
+import { PriceRulePanel } from "@/components/PriceRulePanel";
 import { TenderPanel } from "@/components/TenderPanel";
 import { ENGINE_LABEL } from "@/lib/ai/provider";
 import { effectivePlan, usageThisMonth } from "@/lib/plans";
@@ -68,6 +69,7 @@ export default async function ProjectPage({
   const totals = estimate ? computeTotals(estimate.items, estimate) : null;
   // smeta sharoit koeffitsiyentining ta'siri (pozitsiya koeffitsiyentlari ikkalasida ham bor)
   const condEffect = estimate && totals ? totals.total - computeTotals(estimate.items, { ...estimate, condMain: "", condExtra: "" }).total : 0;
+  const laborDelta = estimate && totals && estimate.laborK !== 1 ? totals.total - computeTotals(estimate.items, { ...estimate, laborK: 1 }).total : 0;
   const condSet = condSetFor(project.workType);
   const [{ plan, unlimited }, owner, used] = await Promise.all([
     effectivePlan(user.id),
@@ -192,7 +194,7 @@ export default async function ProjectPage({
                 confidence: i.confidence, source: i.source, note: i.note, manual: i.manual, formula: i.formula,
                 condOff: i.condOff, demolition: i.demolition, special: i.special,
               }))}
-              cond={{ condMain: estimate.condMain, condExtra: estimate.condExtra }}
+              cond={{ condMain: estimate.condMain, condExtra: estimate.condExtra, laborK: estimate.laborK }}
               repair={condSet === "REPAIR"}
             />
 
@@ -242,7 +244,8 @@ export default async function ProjectPage({
                 <Line label="To'g'ridan-to'g'ri xarajatlar" v={totals.direct} strong />
                 {totals.tempBuild > 0 && <Line label={`Vaqtinchalik bino (${estimate.cpTempPct}%)`} v={totals.tempBuild} hint="ShNK 4.09.06, uskunasiz qismdan" />}
                 {totals.winter > 0 && <Line label={`Qishki xarajat (${estimate.cpWinterPct}%)`} v={totals.winter} hint="ShNK 4.07.01-19, uskunasiz qismdan" />}
-                <Line label={`Pudratchi xarajatlari (${estimate.contractorPct}%)`} v={totals.contractor} hint={totals.cp > 0 ? "Uskunasiz qism + Cp dan" : "Uskunasiz qismdan"} />
+                <Line label={`Pudratchi xarajatlari (${estimate.contractorPct}%)`} v={totals.contractor} hint={(totals.cp > 0 ? "Uskunasiz qism + Cp dan" : "Uskunasiz qismdan") + (estimate.priceRule ? " · VMQ 583" : "")} />
+                {totals.prod > 0 && <Line label={`Qo'shimcha ishlab chiqarish xarajatlari (${estimate.prodPct}%)`} v={totals.prod} hint="VMQ 583, uskunasiz qism + Cp dan" />}
                 <Line label={`Sug'urta (${estimate.insurancePct}%)`} v={totals.insurance} />
                 {totals.customer > 0 && <Line label={`Buyurtmachi xarajatlari (${estimate.customerPct}%)`} v={totals.customer} />}
                 {totals.contingency > 0 && <Line label={`Kutilmagan xarajatlar (${estimate.contingencyPct}%)`} v={totals.contingency} />}
@@ -269,6 +272,16 @@ export default async function ProjectPage({
                 </details>
               )}
             </div>
+
+            <PriceRulePanel
+              estimateId={estimate.id}
+              priceRule={estimate.priceRule}
+              prodPct={estimate.prodPct}
+              laborRate={estimate.laborRate}
+              laborK={estimate.laborK}
+              laborDelta={laborDelta}
+              readOnly={!editable}
+            />
 
             <ConditionsPanel
               estimateId={estimate.id}

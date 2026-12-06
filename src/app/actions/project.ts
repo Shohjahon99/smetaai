@@ -13,6 +13,7 @@ import { RATE_FIELDS } from "@/lib/calc";
 import { WINTER_REGIONS, resolveCp, tempTypeOf, winterTypeOf } from "@/lib/overheads";
 import { loadPriceBook } from "@/lib/pricing";
 import { assertEditable } from "@/lib/review";
+import { PRICE_RULES, priceRuleOf } from "@/lib/price-rules";
 
 const UPLOAD_DIR = path.join(process.cwd(), "uploads");
 const MAX_FILE = 30 * 1024 * 1024;
@@ -216,6 +217,44 @@ export async function updateCpAction(estimateId: string, fd: FormData) {
   const settings = { tempType, tempManual, winterType, winterManual, winterNet: fd.get("winterNet") === "on", winterRegion, winterDays };
   const cp = resolveCp(est.project, settings);
   await prisma.estimate.update({ where: { id: estimateId }, data: { ...settings, cpTempPct: cp.tempPct, cpWinterPct: cp.winterPct } });
+  revalidatePath(`/projects/${est.projectId}`);
+}
+
+/**
+ * Narx qoidasi (price-rules.ts): standart ShNK 4.01.16-09 yoki VMQ 583 (2027-yildan davlat obyektlari).
+ * VMQ 583 da ish haqi respublika bo'yicha yagona stavkada: laborK = stavka / bazadagi stavka (loyiha hududiga keltirilgan).
+ */
+export async function updatePriceRuleAction(estimateId: string, fd: FormData) {
+  const user = await requireUser();
+  const est = await prisma.estimate.findFirst({ where: { id: estimateId, project: { ownerId: user.id } }, include: { project: true } });
+  if (!est) throw new Error("Smeta topilmadi");
+  assertEditable(est);
+  const code = String(fd.get("priceRule") ?? "");
+  if (!PRICE_RULES.some((r) => r.code === code)) throw new Error("Narx qoidasi noto'g'ri");
+  const rule = priceRuleOf(code);
+  const remote = fd.get("remote") === "on";
+
+  let laborRate = 0, laborK = 1;
+  if (rule.laborRate) {
+    // bazadagi ishchi stavkasi (R0001 "ЗАТРАТЫ ТРУДА РАБОЧИХ-СТРОИТЕЛЕЙ") va u yozilgan hudud
+    const base = await prisma.resourcePrice.findFirst({ where: { kind: "LABOR" }, orderBy: { priceDate: "desc" } });
+    if (!base || base.price <= 0) throw new Error("Narx bazasida ishchi stavkasi topilmadi — ish haqini qayta hisoblab bo'lmaydi");
+    const regions = await prisma.region.findMany({ where: { code: { in: [base.region, est.project.region] } } });
+    const coef = (c: string) => regions.find((r) => r.code === c)?.coef ?? 1;
+    const baseInProject = base.price * (coef(est.project.region) / coef(base.region));
+    laborRate = rule.laborRate;
+    laborK = Math.round((laborRate / baseInProject) * 1e6) / 1e6;
+  }
+  await prisma.estimate.update({
+    where: { id: estimateId },
+    data: {
+      priceRule: rule.code,
+      contractorPct: rule.contractorPct,
+      prodPct: remote ? rule.prodRemotePct : rule.prodPct,
+      laborRate,
+      laborK,
+    },
+  });
   revalidatePath(`/projects/${est.projectId}`);
 }
 
