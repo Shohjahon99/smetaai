@@ -2,6 +2,7 @@ import "server-only";
 import fs from "node:fs/promises";
 import ExcelJS from "exceljs";
 import type Anthropic from "@anthropic-ai/sdk";
+import { ensureIteratorHelpers } from "../iterator-polyfill";
 
 type Block = Anthropic.Beta.BetaContentBlockParam;
 
@@ -42,6 +43,7 @@ export type ChatPart =
   | { type: "image_url"; image_url: { url: string; detail?: "low" | "high" | "auto" } };
 
 async function pdfText(path: string): Promise<{ text: string; pages: number }> {
+  ensureIteratorHelpers(); // Node 20 (server): PDF.js global Iterator ni talab qiladi
   const { extractText, getDocumentProxy } = await import("unpdf");
   const pdf = await getDocumentProxy(new Uint8Array(await fs.readFile(path)));
   const { totalPages, text } = await extractText(pdf, { mergePages: false });
